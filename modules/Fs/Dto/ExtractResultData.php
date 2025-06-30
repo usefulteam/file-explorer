@@ -1,0 +1,43 @@
+<?php
+
+declare( strict_types=1 );
+
+namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
+
+readonly class ExtractResultData
+{
+	/**
+	 * @param string $dir Directory path of the extracted files.
+	 * @param FsItemData[] $items List of top-level extracted items.
+	 */
+	public function __construct(
+		public string $dir,
+		public array $items = [],
+	) {
+	}
+
+	public static function fromArray( array $data ): self
+	{
+		/** @var FsItemData[] $items */
+		$items = [];
+
+		if ( isset( $data['items'] ) && is_array( $data['items'] ) ) {
+			foreach ( $data['items'] as $item ) {
+				if ( $item instanceof FsItemData ) {
+					$items[] = $item;
+					continue;
+				}
+
+				if ( is_array( $item ) ) {
+					$items[] = FsItemData::fromArray( $item );
+					continue;
+				}
+			}
+		}
+
+		return new self(
+			dir: isset( $data['dir'] ) && is_string( $data['dir'] ) ? $data['dir'] : '',
+			items: $items,
+		);
+	}
+}
