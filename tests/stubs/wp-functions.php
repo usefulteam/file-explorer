@@ -146,6 +146,32 @@ if ( ! function_exists( 'sanitize_file_name' ) ) {
 	}
 }
 
+if ( ! function_exists( 'is_multisite' ) ) {
+	/**
+	 * Copy of WP core `is_multisite()` (reads constants only; mock it per test for multisite).
+	 */
+	function is_multisite() {
+		if ( defined( 'MULTISITE' ) ) {
+			return MULTISITE;
+		}
+
+		if ( defined( 'SUBDOMAIN_INSTALL' ) || defined( 'VHOST' ) || defined( 'SUNRISE' ) ) {
+			return true;
+		}
+
+		return false;
+	}
+}
+
+if ( ! function_exists( 'wp_is_file_mod_allowed' ) ) {
+	/**
+	 * Copy of WP core `wp_is_file_mod_allowed()`.
+	 */
+	function wp_is_file_mod_allowed( $context ) {
+		return apply_filters( 'file_mod_allowed', ! defined( 'DISALLOW_FILE_MODS' ) || ! DISALLOW_FILE_MODS, $context );
+	}
+}
+
 if ( ! function_exists( 'sanitize_text_field' ) ) {
 	/**
 	 * Simplified WP core `sanitize_text_field()`.

@@ -20,6 +20,9 @@ use ZipArchive;
  * Every public method takes **WP-relative** paths (e.g. `/wp-content/uploads/a.txt`; the leading
  * slash is optional and `''` or `/` means the root) and turns them into absolute paths with
  * `resolve()`, which is the only place the sandbox is enforced. See `resolve()` for the rules.
+ *
+ * Every public operation also re-checks authorisation with `Capabilities::check()` (the routes
+ * already did; this is defence in depth for non-REST callers).
  */
 final class FileSystemService
 {
@@ -43,9 +46,6 @@ final class FileSystemService
 	 * @var string
 	 */
 	private readonly string $realBasePath;
-
-	/** @var array<string, string> */
-	private readonly array $allowedCapabilities;
 
 	private ?string $uploadDir = null;
 
@@ -80,11 +80,6 @@ final class FileSystemService
 		$this->realBasePath = $real_base_path === false
 			? $this->basePath
 			: rtrim( wp_normalize_path( $real_base_path ), '/' );
-
-		// Only users with 'manage_options' can access the file manager for now.
-		$this->allowedCapabilities = [
-			'all' => 'manage_options',
-		];
 	}
 
 	/**
@@ -105,12 +100,10 @@ final class FileSystemService
 		bool $recursive = false
 	): array|WP_Error
 	{
-		if ( ! $this->capabilityAllowed( 'list_dir' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to list directories.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::LIST );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$path = $this->resolve( $path );
@@ -172,12 +165,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->capabilityAllowed( 'rename_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to rename files or directories.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$source = $this->resolve( $source );
@@ -261,12 +252,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->capabilityAllowed( 'delete_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to delete files or directories.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::DELETE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$path = $this->resolve( $path );
@@ -332,12 +321,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->capabilityAllowed( 'copy_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to copy files or directories.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$source = $this->resolve( $source );
@@ -429,12 +416,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->capabilityAllowed( 'move_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to move files.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$source = $this->resolve( $source );
@@ -505,12 +490,10 @@ final class FileSystemService
 	 */
 	public function upload( array $file, ?string $destination = null ): WpUploadResultData|WP_Error
 	{
-		if ( ! $this->capabilityAllowed( 'upload_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to upload files.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( empty( $file ) ) {
@@ -639,12 +622,10 @@ final class FileSystemService
 	 */
 	public function uploadMultiple( array $files, ?string $destination = null ): array|WP_Error
 	{
-		if ( ! $this->capabilityAllowed( 'upload_file' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to upload files.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( empty( $files ) ) {
@@ -732,12 +713,10 @@ final class FileSystemService
 	 */
 	public function archive( array $paths, string $destination ): ArchiveResultData|WP_Error
 	{
-		if ( ! $this->capabilityAllowed( 'make_archive' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to archive files or directories.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( empty( $paths ) ) {
@@ -890,12 +869,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->capabilityAllowed( 'extract_archive' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to extract archives.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::WRITE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$zipPath = $this->resolve( $zipPath );
@@ -1453,12 +1430,10 @@ final class FileSystemService
 	 */
 	public function chmod( string $path, int|string $mode, bool $recursive = false ): FsItemData|WP_Error
 	{
-		if ( ! $this->capabilityAllowed( 'set_chmod' ) ) {
-			return new WP_Error(
-				code: 'capability_not_allowed',
-				message: 'You are not allowed to set file or directory permissions.',
-				data: ['status' => 403]
-			);
+		$denied = Capabilities::check( Capabilities::CHMOD );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( $path === '' ) {
@@ -1788,19 +1763,5 @@ final class FileSystemService
 	{
 		$filename = wp_basename( $filePath );
 		return pathinfo( $filename, PATHINFO_FILENAME );
-	}
-
-	private function capabilityAllowed( string $feature = 'all' ): bool
-	{
-		// Override $feature to 'all' for now.
-		$feature = 'all';
-
-		if ( ! array_key_exists( $feature, $this->allowedCapabilities ) ) {
-			$feature = 'all';
-		}
-
-		$capability_required = $this->allowedCapabilities[$feature] ?? 'manage_options';
-
-		return current_user_can( $capability_required );
 	}
 }

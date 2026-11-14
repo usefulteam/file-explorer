@@ -24,6 +24,30 @@ The plugin has no token (Bearer/JWT) authentication of its own. Every endpoint r
 
 The plugin sends no CORS headers itself; cross-origin requests are handled by WordPress core's REST CORS behaviour.
 
+## Permissions
+
+The file explorer can read and write any file under the WordPress root, so it is restricted to administrators:
+
+| Site type   | Required capability                       |
+| ----------- | ----------------------------------------- |
+| Single site | `manage_options` (Administrator)          |
+| Multisite   | `manage_network_options` (Super Admin)    |
+
+On multisite, sub-site administrators are refused because every site of the network shares the same files (core, `wp-config.php`, other sites' plugins and themes).
+
+The check is done in one place (`Modules\Fs\Services\Capabilities`) and used twice: by every route's `permission_callback`, so users without the capability get WordPress's standard `rest_forbidden` response (401 when logged out, 403 otherwise) before any handler runs, and again inside `FileSystemService` as defence in depth.
+
+Operations are grouped as `list`, `read`, `write` (rename, copy, move, upload, archive, extract), `delete` and `chmod`.
+
+### `DISALLOW_FILE_MODS`
+
+When `DISALLOW_FILE_MODS` is `true` in `wp-config.php`, only listing is allowed. Every write, delete and chmod request is refused with a 403 and the error code `file_mods_disallowed`. The constant is read through core's `wp_is_file_mod_allowed( 'file_explorer' )`, so core's `file_mod_allowed` filter applies too.
+
+### Filters
+
+- `file_explorer_capability` (`string $capability, string $operation`): change the required capability, per operation. Lowering it hands that role write access to the whole install, including `wp-config.php`.
+- `file_explorer_respect_disallow_file_mods` (`bool $respect`, default `true`): return `false` to allow writes even when `DISALLOW_FILE_MODS` is set. This defeats the purpose of the constant: anyone with the required capability can write PHP code to the server again.
+
 ## API Response Examples
 
 Below are example requests demonstrating how to interact with each API endpoint.

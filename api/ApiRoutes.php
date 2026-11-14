@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace Usefulteam\FileExplorer\Api;
 
 use Usefulteam\FileExplorer\Api\Controllers\FileSystemController;
+use Usefulteam\FileExplorer\Modules\Fs\Services\Capabilities;
 use WP_REST_Server;
 
 final readonly class ApiRoutes
@@ -53,7 +54,7 @@ final readonly class ApiRoutes
 			[
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => [ $fs_controller, 'list' ],
-				'permission_callback' => $this->permission(),
+				'permission_callback' => $this->permission( Capabilities::LIST ),
 				'args'                => [
 					'path'           => $this->pathArg(
 						description: 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.',
@@ -67,7 +68,7 @@ final readonly class ApiRoutes
 			[
 				'methods'             => WP_REST_Server::DELETABLE,
 				'callback'            => [ $fs_controller, 'delete' ],
-				'permission_callback' => $this->permission(),
+				'permission_callback' => $this->permission( Capabilities::DELETE ),
 				'args'                => [
 					'path' => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf' ),
 				],
@@ -78,7 +79,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/rename', [
 			'methods'             => 'PATCH',
 			'callback'            => [ $fs_controller, 'rename' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'     => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf' ),
 				'new_name' => [
@@ -95,7 +96,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/copy', [
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => [ $fs_controller, 'copy' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf' ),
 				'destination' => $this->pathArg( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf' ),
@@ -107,7 +108,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/move', [
 			'methods'             => 'PATCH',
 			'callback'            => [ $fs_controller, 'move' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to move. E.g: /wp-content/docs/doc.pdf' ),
 				'destination' => $this->pathArg( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf' ),
@@ -119,7 +120,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/chmod', [
 			'methods'             => 'PATCH',
 			'callback'            => [ $fs_controller, 'chmod' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::CHMOD ),
 			'args'                => [
 				'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to change permissions for.' ),
 				'mode'      => [
@@ -139,7 +140,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/upload', [
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => [ $fs_controller, 'upload' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
 			],
@@ -149,7 +150,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/files/batch-upload', [
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => [ $fs_controller, 'uploadMultiple' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
 			],
@@ -159,7 +160,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/archives', [
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => [ $fs_controller, 'archive' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'paths'       => [
 					'description'       => 'Array of file/folder paths (relative to WP root dir) to archive.',
@@ -178,7 +179,7 @@ final readonly class ApiRoutes
 		register_rest_route( $this->root, '/archives/extract', [
 			'methods'             => WP_REST_Server::CREATABLE,
 			'callback'            => [ $fs_controller, 'extractArchive' ],
-			'permission_callback' => $this->permission(),
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip' ),
 				'destination' => $this->pathArg( 'Destination directory path (relative to WP root dir) for extraction.' ),
@@ -188,11 +189,13 @@ final readonly class ApiRoutes
 	}
 
 	/**
-	 * Permission callback shared by every route.
+	 * Permission callback for a route, from the same check the service uses (`Capabilities`).
+	 *
+	 * @param string $operation One of the `Capabilities` operation constants.
 	 */
-	private function permission(): callable
+	private function permission( string $operation ): callable
 	{
-		return fn () => current_user_can( 'upload_files' );
+		return Capabilities::permissionCallback( $operation );
 	}
 
 	/**

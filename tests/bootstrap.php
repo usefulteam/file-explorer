@@ -10,8 +10,9 @@
 
 declare( strict_types=1 );
 
-// Composer first, so Patchwork (via Brain Monkey) is loaded before any stub is defined and the
+// Patchwork first (Composer doesn't load it eagerly), so it sees every stub defined below and the
 // stubs can still be redefined per test with `Brain\Monkey\Functions\when()`.
+require_once dirname( __DIR__ ) . '/vendor/antecedent/patchwork/Patchwork.php';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 
 require_once __DIR__ . '/stubs/wp-functions.php';
