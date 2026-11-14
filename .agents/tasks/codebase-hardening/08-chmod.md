@@ -51,5 +51,4 @@ if ( $mode < 0 || $mode > 0o7777 ) { ...400... }
 - `composer test`
 
 ## Notes from previous sessions
-
-_(none yet)_
+- (Batch 5, task 07) `chmod()` now calls `$this->policy->checkModify( $path, includeContents: $recursive )` after the mode is normalized and before `wpfs->chmod()`: protected paths (incl. `/` itself) are refused with 403 `protected_path`, and a recursive chmod of any directory that contains a protected path is too. Keep that call (and keep it before any write) when reworking mode validation. Authorisation is `Capabilities::check( Capabilities::CHMOD )` (task 06); `DISALLOW_FILE_MODS` makes it 403 `file_mods_disallowed`.

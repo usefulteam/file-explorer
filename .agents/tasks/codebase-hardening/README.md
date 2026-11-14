@@ -38,7 +38,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 04 | [Canonical path resolver and sandbox (path traversal)](04-path-sandbox.md) | P0 security | 02 | done |
 | 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | done |
 | 06 | [Capability checks, multisite and `DISALLOW_FILE_*`](06-capabilities.md) | P1 security | 03 | done |
-| 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | todo |
+| 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | done |
 | 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | todo |
 | 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | done |
 | 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | done |
@@ -59,7 +59,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 2 | 02 | Test harness | done |
 | 3 | 04 | Path sandbox (critical; on its own on purpose) | done |
 | 4 | 05, 10 | Zip extraction, path leaks | done |
-| 5 | 06, 07 | Capabilities, protected paths | todo |
+| 5 | 06, 07 | Capabilities, protected paths | done |
 | 6 | 08, 11 | chmod; copy, move and delete | todo |
 | 7 | 12, 13 | Uploads, archive creation | todo |
 | 8 | 14, 15 | Filesystem layer, performance | todo |

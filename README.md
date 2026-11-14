@@ -48,6 +48,44 @@ When `DISALLOW_FILE_MODS` is `true` in `wp-config.php`, only listing is allowed.
 - `file_explorer_capability` (`string $capability, string $operation`): change the required capability, per operation. Lowering it hands that role write access to the whole install, including `wp-config.php`.
 - `file_explorer_respect_disallow_file_mods` (`bool $respect`, default `true`): return `false` to allow writes even when `DISALLOW_FILE_MODS` is set. This defeats the purpose of the constant: anyone with the required capability can write PHP code to the server again.
 
+## Protected paths and blocked file types
+
+Even an administrator can't use the file explorer to run code on the server or break the site with one request. Two lists are applied after the path sandbox (`Modules\Fs\Services\PathPolicy`). Listing is never affected.
+
+### Protected paths (`403 protected_path`)
+
+These can be listed but never written, overwritten, deleted, renamed, moved or chmodded:
+
+- `wp-config.php` in the WordPress root and one level above it;
+- `.htaccess`, `.user.ini` and `php.ini` anywhere;
+- `wp-admin/`, `wp-includes/` and the root core files (`index.php`, `wp-*.php`);
+- this plugin's own directory;
+- the WordPress root itself.
+
+Deleting, renaming or moving a directory that **contains** a protected path (e.g. `/wp-content/plugins`, which holds this plugin), or chmodding it recursively, is refused too.
+
+`wp-config.php` (or a directory containing it, i.e. the root) also can't be **copied** or **archived**, so its secrets can't be exposed in e.g. `wp-content/uploads`.
+
+### Blocked file types (`403 blocked_file_type`)
+
+Upload, rename, copy (including every file inside a copied directory), move, archive (the zip's own name) and extract can't create files with these extensions:
+
+`php`, `php3`, `php4`, `php5`, `php7`, `php8`, `phtml`, `phar`, `pht`, `phps`, `cgi`, `pl`, `py`, `asp`, `aspx`, `jsp`, `sh`, `htaccess`, `user.ini`
+
+Every dot-segment counts, not only the last one: `shell.php.jpg` is refused because some Apache setups run it as PHP. `php.txt` is fine (the first segment is the name, not an extension).
+
+**Archives:** if any entry of a zip has a blocked type or would land on a protected path, the **whole extraction is refused** and nothing is written. `data.entries` lists the offending entries.
+
+**Uploads:** the name is checked before `wp_handle_upload()` runs, and the final file is checked again afterwards (WordPress or a filter may rename it); a refused file is removed.
+
+Names are compared case-insensitively, and a trailing dot or space and any `:stream` suffix are ignored, so Windows aliases such as `WP-CONFIG.PHP`, `wp-config.php.` or `x.php::$DATA` are caught too.
+
+### Filters
+
+- `file_explorer_protected_paths` (`string[] $paths`): add protected entries. `/exact/path.php` (globs `*`, `?`, `[...]` allowed within one segment), `/directory/` (the directory and everything inside it), or `name` (a file or directory with that name anywhere).
+- `file_explorer_blocked_extensions` (`string[] $extensions`): add blocked extensions, without the leading dot (e.g. `'svg'`).
+- `file_explorer_god_mode` (`bool`, default `false`): **god mode.** Without it, the two filters above can only **add** entries; any default you remove is put back. Returning `true` lets them remove defaults, which allows uploading and running PHP or overwriting `wp-config.php` for anyone with the plugin's capability. God mode is always off while `DISALLOW_FILE_EDIT` is `true`.
+
 ## API Response Examples
 
 Below are example requests demonstrating how to interact with each API endpoint.

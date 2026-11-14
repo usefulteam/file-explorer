@@ -4,6 +4,7 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
+use Usefulteam\FileExplorer\Config;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ArchiveResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
@@ -23,6 +24,9 @@ use ZipArchive;
  *
  * Every public operation also re-checks authorisation with `Capabilities::check()` (the routes
  * already did; this is defence in depth for non-REST callers).
+ *
+ * After resolving, operations that change or create something apply `PathPolicy` (protected
+ * paths, blocked file types; 403 `protected_path` / `blocked_file_type`).
  */
 final class FileSystemService
 {
@@ -46,6 +50,12 @@ final class FileSystemService
 	 * @var string
 	 */
 	private readonly string $realBasePath;
+
+	/**
+	 * Protected paths and blocked file types, checked after `resolve()` by every operation that
+	 * changes or creates something.
+	 */
+	private readonly PathPolicy $policy;
 
 	private ?string $uploadDir = null;
 
@@ -80,6 +90,8 @@ final class FileSystemService
 		$this->realBasePath = $real_base_path === false
 			? $this->basePath
 			: rtrim( wp_normalize_path( $real_base_path ), '/' );
+
+		$this->policy = new PathPolicy( $this->basePath, $this->realBasePath, dirname( Config::pluginFile() ) );
 	}
 
 	/**
@@ -191,6 +203,15 @@ final class FileSystemService
 			return $destination;
 		}
 
+		$denied = $this->firstError(
+			$this->policy->checkModify( $source, includeContents: true ),
+			$this->policy->checkCreate( $destination ),
+		);
+
+		if ( $denied !== null ) {
+			return $denied;
+		}
+
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error(
 				code: 'not_found',
@@ -262,6 +283,12 @@ final class FileSystemService
 
 		if ( $path instanceof WP_Error ) {
 			return $path;
+		}
+
+		$denied = $this->policy->checkModify( $path, includeContents: true );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( ! $this->wpfs->exists( $path ) ) {
@@ -339,12 +366,30 @@ final class FileSystemService
 			return $destination;
 		}
 
+		$denied = $this->firstError(
+			$this->policy->checkReadInto( $source ),
+			$this->policy->checkCreate( $destination ),
+		);
+
+		if ( $denied !== null ) {
+			return $denied;
+		}
+
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error(
 				code: 'not_found',
 				message: 'Source does not exist.',
 				data: ['status' => 404]
 			);
+		}
+
+		// Copying a directory creates every file inside it too.
+		if ( $this->wpfs->is_dir( $source ) ) {
+			$denied = $this->checkTreeCreate( $source, $destination );
+
+			if ( $denied instanceof WP_Error ) {
+				return $denied;
+			}
 		}
 
 		if ( $this->wpfs->exists( $destination ) ) {
@@ -432,6 +477,15 @@ final class FileSystemService
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
+		}
+
+		$denied = $this->firstError(
+			$this->policy->checkModify( $source, includeContents: true ),
+			$this->policy->checkCreate( $destination ),
+		);
+
+		if ( $denied !== null ) {
+			return $denied;
 		}
 
 		if ( ! $this->wpfs->exists( $source ) ) {
@@ -531,6 +585,12 @@ final class FileSystemService
 		 */
 		$file = $_FILES['file'];
 
+		$denied = $this->checkUploadName( (string) ( $file['name'] ?? '' ), $use_custom_upload_dir ? $destination : null );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
 		if ( $use_custom_upload_dir ) {
 			$this->uploadDir = $destination;
 
@@ -566,7 +626,61 @@ final class FileSystemService
 			);
 		}
 
+		$denied = $this->checkUploadedFile( $result['file'] );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
 		return WpUploadResultData::fromArray( $result );
+	}
+
+	/**
+	 * Policy check of an upload before it's written: its file name and its target path.
+	 *
+	 * @param string      $name        Client file name.
+	 * @param string|null $destination Resolved destination directory, or null for the default one.
+	 */
+	private function checkUploadName( string $name, ?string $destination ): true|WP_Error
+	{
+		$name = sanitize_file_name( $name );
+
+		$extension = $this->policy->blockedExtension( $name );
+
+		if ( $extension !== null ) {
+			return PathPolicy::blockedError( $name, $extension );
+		}
+
+		if ( $destination !== null && $name !== '' ) {
+			return $this->policy->checkCreate( "$destination/$name" );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Policy check of the file `wp_handle_upload()` actually wrote (it may have renamed it);
+	 * removes the file if it's refused.
+	 *
+	 * @param string $path Absolute path of the uploaded file.
+	 */
+	private function checkUploadedFile( string $path ): true|WP_Error
+	{
+		$path    = wp_normalize_path( $path );
+		$allowed = $this->fsPathToWpPath( $path ) === null
+			? true // Outside the root (e.g. an uploads dir on another mount): only the name matters.
+			: $this->policy->checkCreate( $path );
+
+		if ( $allowed === true ) {
+			$extension = $this->policy->blockedExtension( basename( $path ) );
+			$allowed   = $extension === null ? true : PathPolicy::blockedError( basename( $path ), $extension );
+		}
+
+		if ( $allowed instanceof WP_Error && $this->wpfs->is_file( $path ) ) {
+			$this->wpfs->delete( $path );
+		}
+
+		return $allowed;
 	}
 
 	/**
@@ -673,6 +787,13 @@ final class FileSystemService
 				'size'     => $files['size'][$i],
 			];
 
+			$denied = $this->checkUploadName( (string) $name, $use_custom_upload_dir ? $destination : null );
+
+			if ( $denied instanceof WP_Error ) {
+				$results[] = $denied;
+				continue;
+			}
+
 			/**
 			 * @var array{
 			 *     file: string,
@@ -684,11 +805,17 @@ final class FileSystemService
 			 */
 			$result = wp_handle_upload( $single_file, $overrides );
 
-			$results[] = isset( $result['error'] ) ? new WP_Error(
-				code: 'upload_error',
-				message: $this->scrubPaths( $result['error'] ),
-				data: ['status' => 500]
-			) : WpUploadResultData::fromArray( $result );
+			if ( isset( $result['error'] ) ) {
+				$results[] = new WP_Error(
+					code: 'upload_error',
+					message: $this->scrubPaths( $result['error'] ),
+					data: ['status' => 500]
+				);
+				continue;
+			}
+
+			$denied    = $this->checkUploadedFile( $result['file'] );
+			$results[] = $denied instanceof WP_Error ? $denied : WpUploadResultData::fromArray( $result );
 		}
 
 		if ( $use_custom_upload_dir ) {
@@ -760,6 +887,16 @@ final class FileSystemService
 			}
 
 			$resolved_paths[] = $resolved_path;
+		}
+
+		$denied = $this->firstError(
+			$this->policy->checkCreate( $destination ),
+			// No copy of wp-config.php (or a directory holding it) in a zip, e.g. under uploads.
+			...array_map( $this->policy->checkReadInto( ... ), $resolved_paths ),
+		);
+
+		if ( $denied !== null ) {
+			return $denied;
 		}
 
 		if ( file_exists( $destination ) ) {
@@ -837,6 +974,9 @@ final class FileSystemService
 	 *   or encoded traversal (backslashes count as separators); otherwise 422;
 	 * - entry count, total uncompressed size and compression ratio must stay within the
 	 *   `file_explorer_extract_limits` filter values; otherwise 413;
+	 * - no file entry may have a blocked file type (e.g. `.php`) and no entry may land on a
+	 *   protected path (`PathPolicy`); otherwise 403 (`blocked_file_type` / `protected_path`) and
+	 *   nothing is written;
 	 * - unless `$overwrite` is true, no entry may land on an existing file; otherwise 409 with the
 	 *   conflicting top-level names in `data['conflicts']`. A file and a directory never replace
 	 *   each other, even with `$overwrite`.
@@ -959,7 +1099,7 @@ final class FileSystemService
 	 */
 	private function extractOpenedZip( ZipArchive $zip, string $destination, bool $overwrite ): ExtractResultData|WP_Error
 	{
-		$plan = $this->planExtraction( $zip );
+		$plan = $this->planExtraction( $zip, $destination );
 
 		if ( $plan instanceof WP_Error ) {
 			return $plan;
@@ -1105,8 +1245,14 @@ final class FileSystemService
 	 *     top: array<string, 'd'|'f'>,
 	 *     total_bytes: int
 	 * }|WP_Error `dirs` holds explicit and implicit (parent) directories, keyed by relative path.
+	 *             The whole archive is refused (nothing is written) if any entry is unsafe (422),
+	 *             has a blocked file type (403 `blocked_file_type`) or would land on a protected
+	 *             path (403 `protected_path`); `data['entries']` lists the offending entry names.
+	 *
+	 * @param ZipArchive $zip         The opened archive.
+	 * @param string     $destination Resolved absolute destination directory.
 	 */
-	private function planExtraction( ZipArchive $zip ): array|WP_Error
+	private function planExtraction( ZipArchive $zip, string $destination ): array|WP_Error
 	{
 		$limits = $this->extractLimits();
 
@@ -1129,6 +1275,12 @@ final class FileSystemService
 
 		/** @var string[] $unsafe */
 		$unsafe = [];
+
+		/** @var string[] $blocked Entries with a blocked file type (`PathPolicy`). */
+		$blocked = [];
+
+		/** @var string[] $protected Entries that would land on a protected path. */
+		$protected = [];
 
 		$total_bytes      = 0;
 		$compressed_bytes = 0;
@@ -1156,10 +1308,18 @@ final class FileSystemService
 				continue; // e.g. "./"
 			}
 
-			// TODO(task-07): apply the protected-path / executable file type policy (.php, .phtml, .phar, .htaccess, ...) to `$rel` here.
-
 			$is_dir   = str_ends_with( str_replace( '\\', '/', $name ), '/' );
 			$segments = explode( '/', $rel );
+
+			if ( ! $is_dir && $this->policy->blockedExtension( (string) end( $segments ) ) !== null ) {
+				$blocked[] = $name;
+				continue;
+			}
+
+			if ( $this->policy->isProtected( "$destination/$rel" ) ) {
+				$protected[] = $name;
+				continue;
+			}
 
 			// Every ancestor is an (implicit) directory.
 			for ( $depth = 1; $depth < count( $segments ); $depth++ ) {
@@ -1194,6 +1354,24 @@ final class FileSystemService
 				message: 'Archive contains unsafe or conflicting entry names: ' . implode( ', ', array_slice( $unsafe, 0, 10 ) )
 					. ( count( $unsafe ) > 10 ? ', ...' : '' ) . '.',
 				data: ['status' => 422, 'entries' => $unsafe]
+			);
+		}
+
+		if ( $blocked !== [] ) {
+			return new WP_Error(
+				code: 'blocked_file_type',
+				message: 'Archive contains file types that can be executed or configure the server: '
+					. implode( ', ', array_slice( $blocked, 0, 10 ) ) . ( count( $blocked ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 403, 'entries' => $blocked]
+			);
+		}
+
+		if ( $protected !== [] ) {
+			return new WP_Error(
+				code: 'protected_path',
+				message: 'Archive entries would overwrite protected paths: '
+					. implode( ', ', array_slice( $protected, 0, 10 ) ) . ( count( $protected ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 403, 'entries' => $protected]
 			);
 		}
 
@@ -1396,6 +1574,61 @@ final class FileSystemService
 	}
 
 	/**
+	 * The first WP_Error among policy check results, or null if all passed.
+	 */
+	private function firstError( true|WP_Error ...$results ): ?WP_Error
+	{
+		foreach ( $results as $result ) {
+			if ( $result instanceof WP_Error ) {
+				return $result;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Policy check for copying the tree under `$sourceDir` to `$destinationDir`: no file with a
+	 * blocked type and nothing that would land on a protected path.
+	 *
+	 * @param string $sourceDir      Resolved absolute source directory.
+	 * @param string $destinationDir Resolved absolute destination directory.
+	 */
+	private function checkTreeCreate( string $sourceDir, string $destinationDir ): true|WP_Error
+	{
+		$list = $this->wpfs->dirlist( $sourceDir, true, true );
+
+		if ( ! is_array( $list ) ) {
+			return true; // Nothing listable to check; the copy itself will fail.
+		}
+
+		return $this->checkListCreate( $list, $destinationDir );
+	}
+
+	/**
+	 * @param array<string, array{type: string, files?: mixed}> $list `dirlist()` result.
+	 * @param string                                             $dir  Absolute target directory of `$list`.
+	 */
+	private function checkListCreate( array $list, string $dir ): true|WP_Error
+	{
+		foreach ( $list as $name => $info ) {
+			$target = "$dir/$name";
+			$is_dir = ( $info['type'] ?? 'f' ) === 'd';
+			$result = $is_dir ? $this->policy->checkModify( $target ) : $this->policy->checkCreate( $target );
+
+			if ( $result === true && $is_dir && is_array( $info['files'] ?? null ) ) {
+				$result = $this->checkListCreate( $info['files'], $target );
+			}
+
+			if ( $result instanceof WP_Error ) {
+				return $result;
+			}
+		}
+
+		return true;
+	}
+
+	/**
 	 * Create a directory and its missing parents inside the sandbox root.
 	 *
 	 * @param string $dir Absolute normalized path without trailing slash.
@@ -1476,6 +1709,12 @@ final class FileSystemService
 				message: "Invalid permission value: $mode",
 				data: ['status' => 400]
 			);
+		}
+
+		$denied = $this->policy->checkModify( $path, includeContents: $recursive );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$result = $this->wpfs->chmod( $path, $mode, $recursive );
