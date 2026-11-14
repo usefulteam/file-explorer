@@ -75,19 +75,19 @@ curl -X GET "https://your-domain.com/wp-json/file-explorer/v1/files?path=/wp-con
 
 Rename a file or directory to a new name.
 
-`PATCH /wp-json/file-explorer/v1/files?action=rename`
+`PATCH /wp-json/file-explorer/v1/files/rename`
 
 | Request Body Params | Required | Value Example                        |
 | ------------------- | -------- | ------------------------------------ |
 | `path`              | Yes      | `"/wp-content/images/old-image.jpg"` |
-| `new-name`          | Yes      | `"new-image"`                        |
+| `new_name`          | Yes      | `"new-image.jpg"`                    |
 
 **cURL example:**
 
 ```bash
 # Rename a file
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=rename" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/rename" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -97,7 +97,7 @@ curl -X PATCH \
 
 # Rename a directory
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=rename" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/rename" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -176,7 +176,7 @@ curl -X DELETE \
 
 Copy a file or directory.
 
-`POST /wp-json/file-explorer/v1/files?action=copy`
+`POST /wp-json/file-explorer/v1/files/copy`
 
 | Request Body Params | Required | Value Example                         |
 | ------------------- | -------- | ------------------------------------- |
@@ -189,7 +189,7 @@ Copy a file or directory.
 ```bash
 # Copy a file
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=copy" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/copy" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -199,7 +199,7 @@ curl -X POST \
 
 # Copy a directory
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=copy" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/copy" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -242,7 +242,7 @@ Move a file or directory to another location.
 The `destination` param in body request should contain the new path,
 including the new name.
 
-`PATCH /wp-json/file-explorer/v1/files?action=move`
+`PATCH /wp-json/file-explorer/v1/files/move`
 
 | Request Body Params | Required | Value Example                        |
 | ------------------- | -------- | ------------------------------------ |
@@ -255,7 +255,7 @@ including the new name.
 ```bash
 # Move a file
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=move" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -265,7 +265,7 @@ curl -X PATCH \
 
 # Move "documents" directory from "wp-content" to "wp-content/themes".
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=move" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -276,7 +276,7 @@ curl -X PATCH \
 
 # Move "documents" directory from "wp-content" to "wp-content/themes" and rename it to "new-documents".
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=move" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -316,7 +316,7 @@ curl -X PATCH \
 
 Upload a single file to the server
 
-`POST /wp-json/file-explorer/v1/files?action=upload`
+`POST /wp-json/file-explorer/v1/files/upload`
 
 | Request Body Params | Required | Value Example              |
 | ------------------- | -------- | -------------------------- |
@@ -326,12 +326,12 @@ Upload a single file to the server
 
 ```bash
 # Upload a file to WordPress's default upload directory
-curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=upload" \
+curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upload" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -F "file=@/path/to/your/file.jpg"
 
 # Upload a file to a specific directory
-curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=upload" \
+curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upload" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -F "file=@/path/to/your/file.jpg" \n
 	-d '{
@@ -370,7 +370,7 @@ curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?act
 
 Upload multiple files to the server in a single request.
 
-`POST /wp-json/file-explorer/v1/files?action=batch-upload`
+`POST /wp-json/file-explorer/v1/files/batch-upload`
 
 | Request Body Params | Required | Value Example              |
 | ------------------- | -------- | -------------------------- |
@@ -381,14 +381,14 @@ Upload multiple files to the server in a single request.
 ```bash
 # Upload multiple files to WordPress's default upload directory
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=batch-upload" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/batch-upload" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -F "files[]=@/path/to/file1.jpg" \
   -F "files[]=@/path/to/file2.png"
 
 # Upload multiple files to a specific directory
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=batch-upload" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/batch-upload" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -F "files[]=@/path/to/file1.jpg" \
   -F "files[]=@/path/to/file2.png" \
@@ -473,7 +473,7 @@ curl -X POST \
 
 Create a zip archive from selected files and directories
 
-`POST /wp-json/file-explorer/v1/archives?action=create`
+`POST /wp-json/file-explorer/v1/archives`
 
 | Request Body Params | Required | Value Example                                                        |
 | ------------------- | -------- | -------------------------------------------------------------------- |
@@ -484,7 +484,7 @@ Create a zip archive from selected files and directories
 
 ```bash
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives?action=create" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -528,7 +528,7 @@ curl -X POST \
 
 Extract a zip archive to a specified destination directory
 
-`POST /wp-json/file-explorer/v1/archives?action=extract`
+`POST /wp-json/file-explorer/v1/archives/extract`
 
 | Request Body Params | Required | Value Example                           |
 | ------------------- | -------- | --------------------------------------- |
@@ -539,7 +539,7 @@ Extract a zip archive to a specified destination directory
 
 ```bash
 curl -X POST \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives?action=extract" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives/extract" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
 	-d '{
@@ -610,7 +610,7 @@ curl -X POST \
 
 Change permissions of a file or directory.
 
-`PATCH /wp-json/file-explorer/v1/files?action=chmod`
+`PATCH /wp-json/file-explorer/v1/files/chmod`
 
 | Request Body Params | Required | Value Example                                |
 | ------------------- | -------- | -------------------------------------------- |
@@ -623,7 +623,7 @@ Change permissions of a file or directory.
 ```bash
 # Update permissions for a file.
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=chmod" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -633,7 +633,7 @@ curl -X PATCH \
 
 # Update permissions for a directory.
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=chmod" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -643,7 +643,7 @@ curl -X PATCH \
 
 # Update permissions for a directory and recursively for subdirectories and files (not recommended).
 curl -X PATCH \
-  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?action=chmod" \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{

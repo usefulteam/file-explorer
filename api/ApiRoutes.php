@@ -53,179 +53,126 @@ final readonly class ApiRoutes
 
 	/**
 	 * Register REST API routes.
+	 *
+	 * Route strings are regexes matched against the request path only (never the query string),
+	 * so each action gets its own sub-path.
 	 */
 	public function registerRoutes(): void
 	{
 		$fs_controller = new FileSystemController();
 
-		// List files (optionally in a directory via query param)
 		register_rest_route( $this->root, '/files', [
-			'methods'             => WP_REST_Server::READABLE,
-			'callback'            => [$fs_controller, 'list'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
-			'args'                => [
-				'path' => [
-					'description'       => 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.',
-					'type'              => 'string',
-					'required'          => false,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => $param === null || $param === '' || ( is_string( $param ) && trim( $param ) !== '' ),
+			// List files (optionally in a directory via query param)
+			[
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => [ $fs_controller, 'list' ],
+				'permission_callback' => $this->permission(),
+				'args'                => [
+					'path'           => $this->pathArg(
+						description: 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.',
+						required: false,
+					),
+					'include_hidden' => $this->boolArg( 'Optionally include details of hidden ("." prefixed) files.' ),
+					'recursive'      => $this->boolArg( 'Whether to recursively include file details in nested directories.' ),
 				],
-				'include_hidden' => [
-					'description'       => 'Optionally include details of hidden ("." prefixed) files',
-					'type'              => 'boolean',
-					'required'          => false,
-					'sanitize_callback' => 'rest_sanitize_boolean',
-					'validate_callback' => fn( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
-				],
-				'include_hidden' => [
-					'description'       => 'Whether to recursively include file details in nested directories.',
-					'type'              => 'boolean',
-					'required'          => false,
-					'sanitize_callback' => 'rest_sanitize_boolean',
-					'validate_callback' => fn( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
+			],
+			// Delete a file or folder
+			[
+				'methods'             => WP_REST_Server::DELETABLE,
+				'callback'            => [ $fs_controller, 'delete' ],
+				'permission_callback' => $this->permission(),
+				'args'                => [
+					'path' => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf' ),
 				],
 			],
 		] );
 
 		// Rename a file or directory
-		register_rest_route( $this->root, '/files?action=rename', [
+		register_rest_route( $this->root, '/files/rename', [
 			'methods'             => 'PATCH',
-			'callback'            => [$fs_controller, 'rename'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+			'callback'            => [ $fs_controller, 'rename' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
+				'path'     => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf' ),
 				'new_name' => [
 					'description'       => 'The new name for the file or directory.',
 					'type'              => 'string',
 					'required'          => true,
 					'sanitize_callback' => 'sanitize_file_name',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-			],
-		] );
-
-		// Delete a file or folder
-		register_rest_route( $this->root, '/files', [
-			'methods'             => WP_REST_Server::DELETABLE,
-			'callback'            => [$fs_controller, 'delete'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
-			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
+					'validate_callback' => fn ( $param ) => is_string( $param ) && trim( $param ) !== '',
 				],
 			],
 		] );
 
 		// Copy a file or folder
-		register_rest_route( $this->root, '/files?action=copy', [
-			'methods'             => 'POST',
-			'callback'            => [$fs_controller, 'copy'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+		register_rest_route( $this->root, '/files/copy', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'copy' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'destination' => [
-					'description'       => 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'overwrite' => [
-					'description'       => 'Whether to overwrite the destination if it exists.', 
-					'type'              => 'boolean',
-					'required'          => false,
-					'default'           => false,
-					'sanitize_callback' => 'rest_sanitize_boolean',
-					'validate_callback' => fn( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
-				],
+				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf' ),
+				'destination' => $this->pathArg( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf' ),
+				'overwrite'   => $this->boolArg( 'Whether to overwrite the destination if it exists.', default: false ),
 			],
 		] );
 
 		// Move a file or folder
-		register_rest_route( $this->root, '/files?action=move', [
+		register_rest_route( $this->root, '/files/move', [
 			'methods'             => 'PATCH',
-			'callback'            => [$fs_controller, 'move'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+			'callback'            => [ $fs_controller, 'move' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf',
+				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to move. E.g: /wp-content/docs/doc.pdf' ),
+				'destination' => $this->pathArg( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf' ),
+				'overwrite'   => $this->boolArg( 'Whether to overwrite the destination if it exists.', default: false ),
+			],
+		] );
+
+		// Change file permissions
+		register_rest_route( $this->root, '/files/chmod', [
+			'methods'             => 'PATCH',
+			'callback'            => [ $fs_controller, 'chmod' ],
+			'permission_callback' => $this->permission(),
+			'args'                => [
+				'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to change permissions for.' ),
+				'mode'      => [
+					'description'       => 'Permission mode (e.g., 755, 0755) formatted in string.',
 					'type'              => 'string',
 					'required'          => true,
+					'pattern'           => '^0?[0-7]{3}$',
 					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
+					// Enforces `type` and `pattern` from this schema.
+					'validate_callback' => 'rest_validate_request_arg',
 				],
-				'destination' => [
-					'description'       => 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'overwrite' => [
-					'description'       => 'Whether to overwrite the destination if it exists.', 
-					'type'              => 'boolean',
-					'required'          => false,
-					'default'           => false,
-					'sanitize_callback' => 'rest_sanitize_boolean',
-					'validate_callback' => fn( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
-				],
+				'recursive' => $this->boolArg( 'Whether to apply permissions recursively to subdirectories and files.', default: false ),
 			],
 		] );
 
 		// Upload a single file
-		register_rest_route( $this->root, '/files?action=upload', [
-			'methods'             => 'POST',
-			'callback'            => [$fs_controller, 'upload'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+		register_rest_route( $this->root, '/files/upload', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'upload' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'destination' => [
-					'description'       => 'Custom upload directory path (relative to WP root dir).',
-					'type'              => 'string',
-					'required'          => false,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => $param === null || $param === '' || ( is_string( $param ) && trim( $param ) !== '' ),
-				],
+				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
 			],
 		] );
 
 		// Upload multiple files
-		register_rest_route( $this->root, '/files?action=batch-upload', [
-			'methods'             => 'POST',
-			'callback'            => [$fs_controller, 'uploadMultiple'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+		register_rest_route( $this->root, '/files/batch-upload', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'uploadMultiple' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'destination' => [
-					'description'       => 'Custom upload directory path (relative to WP root dir).',
-					'type'              => 'string',
-					'required'          => false,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => $param === null || $param === '' || ( is_string( $param ) && trim( $param ) !== '' ),
-				],
+				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
 			],
 		] );
 
-		// Archive files (assumed to come from request body)
-		register_rest_route( $this->root, '/archives?action=create', [
-			'methods'             => 'POST',
-			'callback'            => [$fs_controller, 'archive'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+		// Create an archive from files and directories
+		register_rest_route( $this->root, '/archives', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'archive' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
 				'paths'       => [
 					'description'       => 'Array of file/folder paths (relative to WP root dir) to archive.',
@@ -234,70 +181,71 @@ final readonly class ApiRoutes
 					'items'             => [
 						'type' => 'string',
 					],
-					'validate_callback' => fn( $param ) => is_array( $param ) && !empty( $param ),
+					'validate_callback' => fn ( $param ) => is_array( $param ) && ! empty( $param ),
 				],
-				'destination' => [
-					'description'       => 'Destination zip file path (including the file name) relative to WP root dir.',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
+				'destination' => $this->pathArg( 'Destination zip file path (including the file name) relative to WP root dir.' ),
 			],
 		] );
 
 		// Extract a specific archive
-		register_rest_route( $this->root, '/archives?action=extract', [
-			'methods'             => 'POST',
-			'callback'            => [$fs_controller, 'extractArchive'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
+		register_rest_route( $this->root, '/archives/extract', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'extractArchive' ],
+			'permission_callback' => $this->permission(),
 			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'destination' => [
-					'description'       => 'Destination directory path (relative to WP root dir) for extraction.',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
+				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip' ),
+				'destination' => $this->pathArg( 'Destination directory path (relative to WP root dir) for extraction.' ),
 			],
 		] );
+	}
 
-		// Change file permissions
-		register_rest_route( $this->root, '/files?action=chmod', [
-			'methods'             => 'PATCH',
-			'callback'            => [$fs_controller, 'chmod'],
-			'permission_callback' => fn() => current_user_can( 'upload_files' ),
-			'args'                => [
-				'path' => [
-					'description'       => 'Path (relative to WP root dir) of the file or directory to change permissions for.',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'mode' => [
-					'description'       => 'Permission mode (e.g., 755, 0755) formatted in string.',
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-					'validate_callback' => fn( $param ) => is_string( $param ) && trim( $param ) !== '',
-				],
-				'recursive' => [
-					'description'       => 'Whether to apply permissions recursively to subdirectories and files.',
-					'type'              => 'boolean',
-					'required'          => false,
-					'default'           => false,
-					'sanitize_callback' => 'rest_sanitize_boolean',
-					'validate_callback' => fn( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
-				],
-			],
-		] );
+	/**
+	 * Permission callback shared by every route.
+	 */
+	private function permission(): callable
+	{
+		return fn () => current_user_can( 'upload_files' );
+	}
+
+	/**
+	 * Schema for a WP-root-relative path argument.
+	 *
+	 * @param string $description Argument description.
+	 * @param bool   $required    Whether the argument is required. Optional paths also accept null or ''.
+	 */
+	private function pathArg( string $description, bool $required = true ): array
+	{
+		return [
+			'description'       => $description,
+			'type'              => 'string',
+			'required'          => $required,
+			'sanitize_callback' => 'sanitize_text_field',
+			'validate_callback' => $required
+				? fn ( $param ) => is_string( $param ) && trim( $param ) !== ''
+				: fn ( $param ) => $param === null || $param === '' || ( is_string( $param ) && trim( $param ) !== '' ),
+		];
+	}
+
+	/**
+	 * Schema for a boolean argument (accepts bool, 1/0 and "1"/"0"/"true"/"false").
+	 *
+	 * @param string    $description Argument description.
+	 * @param bool|null $default     Default value, or null for none.
+	 */
+	private function boolArg( string $description, ?bool $default = null ): array
+	{
+		$arg = [
+			'description'       => $description,
+			'type'              => 'boolean',
+			'required'          => false,
+			'sanitize_callback' => 'rest_sanitize_boolean',
+			'validate_callback' => fn ( $param ) => is_bool( $param ) || in_array( $param, [ '1', '0', 'true', 'false', 1, 0 ], true ),
+		];
+
+		if ( $default !== null ) {
+			$arg['default'] = $default;
+		}
+
+		return $arg;
 	}
 }

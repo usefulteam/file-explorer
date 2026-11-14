@@ -32,7 +32,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 |----|------|----------|------------|--------|
 | 01 | [Bootstrap the plugin so it actually loads](01-bootstrap-plugin.md) | P0 blocker | none | done |
 | 02 | [Add a unit-test harness](02-test-harness.md) | P0 enabler | 01 | todo |
-| 03 | [Fix REST route registration (`?action=` routes are unreachable)](03-fix-rest-routes.md) | P0 blocker | 01 | todo |
+| 03 | [Fix REST route registration (`?action=` routes are unreachable)](03-fix-rest-routes.md) | P0 blocker | 01 | done |
 | 04 | [Canonical path resolver and sandbox (path traversal)](04-path-sandbox.md) | P0 security | 02 | todo |
 | 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | todo |
 | 06 | [Capability checks, multisite and `DISALLOW_FILE_*`](06-capabilities.md) | P1 security | 03 | todo |

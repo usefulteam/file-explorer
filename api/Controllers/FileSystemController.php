@@ -98,16 +98,6 @@ final class FileSystemController extends BaseController
 		return untrailingslashit( "$normalized_abspath/$normalized_path" );
 	}
 
-	public function none( WP_REST_Request $request ): WP_REST_Response
-	{
-		return new WP_REST_Response(
-			new BaseResponse(
-				success: false,
-				message: 'Nothing to do here',
-			)
-		);
-	}
-
 	/**
 	 * List files and directories in given path.
 	 *
