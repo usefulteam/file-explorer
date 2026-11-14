@@ -121,19 +121,13 @@ final class PathPolicy
 	 */
 	public function checkReadInto( string $path ): true|WP_Error
 	{
-		foreach ( $this->candidates( $path ) as $candidate ) {
-			$wp = $this->toWpPath( $candidate );
+		$refused = array_any(
+			$this->candidates( $path ),
+			fn ( string $candidate ): bool => $this->isParentWpConfig( $candidate )
+				|| in_array( $this->toWpPath( $candidate ), [ '/', '/wp-config.php' ], true ),
+		);
 
-			if (
-				$this->isParentWpConfig( $candidate )
-				|| $wp === '/'
-				|| ( $wp !== null && $wp === '/wp-config.php' )
-			) {
-				return $this->protectedError( $path );
-			}
-		}
-
-		return true;
+		return $refused ? $this->protectedError( $path ) : true;
 	}
 
 	/**
@@ -143,19 +137,14 @@ final class PathPolicy
 	 */
 	public function isProtected( string $path ): bool
 	{
-		foreach ( $this->candidates( $path ) as $candidate ) {
-			if ( $this->isParentWpConfig( $candidate ) ) {
-				return true;
-			}
+		return array_any(
+			$this->candidates( $path ),
+			function ( string $candidate ): bool {
+				$wp = $this->toWpPath( $candidate );
 
-			$wp = $this->toWpPath( $candidate );
-
-			if ( $wp !== null && $this->matchesProtected( $wp ) ) {
-				return true;
-			}
-		}
-
-		return false;
+				return $this->isParentWpConfig( $candidate ) || ( $wp !== null && $this->matchesProtected( $wp ) );
+			},
+		);
 	}
 
 	/**
@@ -188,14 +177,10 @@ final class PathPolicy
 				}
 
 				// `$wp` is an ancestor if each of its segments matches the entry's segment at that depth.
-				$is_ancestor = true;
-
-				foreach ( $wp_segments as $depth => $segment ) {
-					if ( ! $this->globMatch( $entry_segments[ $depth ], $segment ) ) {
-						$is_ancestor = false;
-						break;
-					}
-				}
+				$is_ancestor = array_all(
+					$wp_segments,
+					fn ( string $segment, int $depth ): bool => $this->globMatch( $entry_segments[ $depth ], $segment ),
+				);
 
 				if ( $is_ancestor ) {
 					return true;
@@ -217,16 +202,11 @@ final class PathPolicy
 	{
 		$haystack = '.' . self::normalizeSegment( $name ) . '.';
 
-		foreach ( $this->blockedExtensions() as $extension ) {
-			// Position 0 is the start of the name itself (`php.txt` is fine), not an extension.
-			$position = strpos( $haystack, ".$extension.", 1 );
-
-			if ( $position !== false ) {
-				return $extension;
-			}
-		}
-
-		return null;
+		// Offset 1: position 0 is the start of the name itself (`php.txt` is fine), not an extension.
+		return array_find(
+			$this->blockedExtensions(),
+			static fn ( string $extension ): bool => strpos( $haystack, ".$extension.", 1 ) !== false,
+		);
 	}
 
 	/**
@@ -487,13 +467,7 @@ final class PathPolicy
 
 	private function isRoot( string $path ): bool
 	{
-		foreach ( $this->candidates( $path ) as $candidate ) {
-			if ( $this->toWpPath( $candidate ) === '/' ) {
-				return true;
-			}
-		}
-
-		return false;
+		return array_any( $this->candidates( $path ), fn ( string $candidate ): bool => $this->toWpPath( $candidate ) === '/' );
 	}
 
 	/**

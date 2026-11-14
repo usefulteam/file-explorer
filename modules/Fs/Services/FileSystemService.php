@@ -42,7 +42,7 @@ final class FileSystemService
 	/**
 	 * Error code returned (503) when the direct filesystem method isn't available.
 	 */
-	public const FILESYSTEM_UNAVAILABLE = 'filesystem_unavailable';
+	public const string FILESYSTEM_UNAVAILABLE ='filesystem_unavailable';
 
 	private readonly WP_Filesystem_Base $wpfs;
 
@@ -1019,10 +1019,8 @@ final class FileSystemService
 
 		$indexes = array_keys( $files['name'] );
 
-		foreach ( $keys as $key ) {
-			if ( array_keys( $files[ $key ] ) !== $indexes ) {
-				return null;
-			}
+		if ( ! array_all( $keys, static fn ( string $key ): bool => array_keys( $files[ $key ] ) === $indexes ) ) {
+			return null;
 		}
 
 		/** @var list<array{name: string, type: string, tmp_name: string, error: int, size: int}> $normalized */
@@ -1220,13 +1218,10 @@ final class FileSystemService
 	 */
 	private function isServerUploadError( string $message ): bool
 	{
-		foreach ( [ 'could not be moved', 'Unable to create directory', 'Could not write file', 'could not be written' ] as $needle ) {
-			if ( stripos( $message, $needle ) !== false ) {
-				return true;
-			}
-		}
-
-		return false;
+		return array_any(
+			[ 'could not be moved', 'Unable to create directory', 'Could not write file', 'could not be written' ],
+			static fn ( string $needle ): bool => stripos( $message, $needle ) !== false,
+		);
 	}
 
 	/**
@@ -2237,13 +2232,7 @@ final class FileSystemService
 	 */
 	private function firstError( true|WP_Error ...$results ): ?WP_Error
 	{
-		foreach ( $results as $result ) {
-			if ( $result instanceof WP_Error ) {
-				return $result;
-			}
-		}
-
-		return null;
+		return array_find( $results, static fn ( true|WP_Error $result ): bool => $result instanceof WP_Error );
 	}
 
 	/**
