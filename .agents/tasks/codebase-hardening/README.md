@@ -58,7 +58,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 1 | 01, 03, 09 | Plugin loads, routes reachable, no global CORS | done |
 | 2 | 02 | Test harness | done |
 | 3 | 04 | Path sandbox (critical; on its own on purpose) | done |
-| 4 | 05, 10 | Zip extraction, path leaks | todo |
+| 4 | 05, 10 | Zip extraction, path leaks | done |
 | 5 | 06, 07 | Capabilities, protected paths | todo |
 | 6 | 08, 11 | chmod; copy, move and delete | todo |
 | 7 | 12, 13 | Uploads, archive creation | todo |
