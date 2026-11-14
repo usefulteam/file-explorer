@@ -56,7 +56,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | Batch | Tasks | Theme | Status |
 |-------|-------|-------|--------|
 | 1 | 01, 03, 09 | Plugin loads, routes reachable, no global CORS | done |
-| 2 | 02 | Test harness | todo |
+| 2 | 02 | Test harness | done |
 | 3 | 04 | Path sandbox (critical; on its own on purpose) | todo |
 | 4 | 05, 10 | Zip extraction, path leaks | todo |
 | 5 | 06, 07 | Capabilities, protected paths | todo |
