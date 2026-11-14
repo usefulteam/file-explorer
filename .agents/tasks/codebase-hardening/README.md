@@ -62,7 +62,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 5 | 06, 07 | Capabilities, protected paths | done |
 | 6 | 08, 11 | chmod; copy, move and delete | done |
 | 7 | 12, 13 | Uploads, archive creation | done |
-| 8 | 14, 15 | Filesystem layer, performance | todo |
+| 8 | 14, 15 | Filesystem layer, performance | done |
 | 9 | 16 | Cleanup and docs | todo |
 
 A batch is `done` when all its tasks are `done`, or `partial` if any task ended up `blocked`.
