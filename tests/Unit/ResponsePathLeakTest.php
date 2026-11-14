@@ -29,6 +29,7 @@ final class ResponsePathLeakTest extends TestCase
 
 		Functions\when( 'current_user_can' )->justReturn( true );
 		Functions\when( 'wp_upload_dir' )->justReturn( [ 'baseurl' => 'https://example.test/wp-content/uploads' ] );
+		Functions\when( 'site_url' )->alias( static fn ( string $path = '' ): string => 'https://example.test' . $path );
 
 		$this->makeTree( [
 			'index.php'  => "<?php\n",

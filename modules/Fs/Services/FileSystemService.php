@@ -60,13 +60,25 @@ final class FileSystemService
 	private ?string $uploadDir = null;
 
 	/**
-	 * @param WP_Filesystem_Base|null $wpfs     Optional. Filesystem implementation to use.
-	 *                                          Default null (uses the global `$wp_filesystem`).
-	 * @param string|null             $basePath Optional. Root directory of the sandbox.
-	 *                                          Default null (uses `ABSPATH`).
+	 * Creates the `ZipArchive` used by `archive()`.
+	 *
+	 * @var \Closure(): ZipArchive
 	 */
-	public function __construct( ?WP_Filesystem_Base $wpfs = null, ?string $basePath = null )
+	private readonly \Closure $zipFactory;
+
+	/**
+	 * @param WP_Filesystem_Base|null      $wpfs       Optional. Filesystem implementation to use.
+	 *                                                 Default null (uses the global `$wp_filesystem`).
+	 * @param string|null                  $basePath   Optional. Root directory of the sandbox.
+	 *                                                 Default null (uses `ABSPATH`).
+	 * @param (\Closure(): ZipArchive)|null $zipFactory Optional. @internal Test seam: creates the
+	 *                                                 `ZipArchive` that `archive()` writes with.
+	 *                                                 Default null (`new ZipArchive()`).
+	 */
+	public function __construct( ?WP_Filesystem_Base $wpfs = null, ?string $basePath = null, ?\Closure $zipFactory = null )
 	{
+		$this->zipFactory = $zipFactory ?? static fn (): ZipArchive => new ZipArchive();
+
 		if ( $wpfs === null ) {
 			if ( ! function_exists( 'request_filesystem_credentials' ) ) {
 				require_once ABSPATH . 'wp-admin/includes/file.php';
@@ -1090,10 +1102,25 @@ final class FileSystemService
 	/**
 	 * Create a zip archive from a list of paths.
 	 *
-	 * Fails as a whole (nothing is written) if any path is not a string or falls outside the sandbox.
+	 * The request fails as a whole, and nothing is written, if:
+	 * - any path is not a non-empty string (400 `invalid_paths`), is outside the sandbox (403) or
+	 *   may not be read into an archive (403, e.g. `wp-config.php` or the root);
+	 * - any path doesn't exist (400 `invalid_paths`, `data['missing']` lists them) or is itself a
+	 *   symlink (422 `is_symlink`);
+	 * - the destination is protected or has a blocked type (403), doesn't end in `.zip` (400
+	 *   `invalid_destination`), its parent directory doesn't exist (404 `destination_not_found`;
+	 *   it's never created) or it already exists (409 `archive_exists`);
+	 * - the archive would exceed the `file_explorer_archive_limits` filter values (413
+	 *   `archive_too_many_entries` / `archive_too_large`).
 	 *
-	 * @param string[] $paths       List of WP-relative file and directory paths to archive.
-	 * @param string   $destination WP-relative path of the destination zip file.
+	 * Each path is stored under its base name; when two share one, the later ones are renamed
+	 * (`readme (2).txt`). Directories are archived with everything inside them except symlinks,
+	 * which are never followed (so link loops end and nothing outside the tree gets in), and
+	 * except the destination itself. Files are streamed from disk, not loaded into memory.
+	 * If writing fails (500 `zip_failed`), the partial archive is removed.
+	 *
+	 * @param mixed[] $paths       List of WP-relative file and directory paths to archive.
+	 * @param string  $destination WP-relative path of the destination zip file.
 	 *
 	 * @return ArchiveResultData|WP_Error
 	 */
@@ -1158,7 +1185,23 @@ final class FileSystemService
 			return $denied;
 		}
 
-		if ( file_exists( $destination ) ) {
+		if ( strtolower( pathinfo( $destination, PATHINFO_EXTENSION ) ) !== 'zip' ) {
+			return new WP_Error(
+				code: 'invalid_destination',
+				message: 'The destination must be a ".zip" file.',
+				data: ['status' => 400]
+			);
+		}
+
+		if ( ! $this->wpfs->is_dir( wp_normalize_path( dirname( $destination ) ) ) ) {
+			return new WP_Error(
+				code: 'destination_not_found',
+				message: 'The destination\'s parent directory does not exist.',
+				data: ['status' => 404]
+			);
+		}
+
+		if ( $this->wpfs->exists( $destination ) || is_link( $destination ) ) {
 			return new WP_Error(
 				code: 'archive_exists',
 				message: 'Archive already exists.',
@@ -1166,63 +1209,239 @@ final class FileSystemService
 			);
 		}
 
-		$zip = new ZipArchive();
+		$plan = $this->planArchive( array_values( array_unique( $resolved_paths ) ), $destination );
 
-		if ( $zip->open( $destination, ZipArchive::CREATE ) !== true ) {
-			return new WP_Error(
-				code: 'zip_failed',
-				message: 'Failed to create ZIP file.',
-				data: ['status' => 500]
-			);
+		if ( $plan instanceof WP_Error ) {
+			return $plan;
 		}
 
-		foreach ( $resolved_paths as $path ) {
-			if ( ! $this->wpfs->exists( $path ) ) {
-				continue;
-			}
+		$written = $this->writeArchive( $destination, $plan );
 
-			if ( $this->wpfs->is_dir( $path ) ) {
-				$this->addDirToZip( $zip, $path, basename( $path ) );
-			} else {
-				$content = $this->wpfs->get_contents( $path );
-
-				if ( $content !== false ) {
-					$zip->addFromString( basename( $path ), $content );
-				}
-			}
+		if ( $written instanceof WP_Error ) {
+			return $written;
 		}
-
-		$zip->close();
 
 		return new ArchiveResultData(
 			file: $destination,
-			url: wp_upload_dir()['baseurl'] . '/' . basename( $destination ),
+			url: $this->pathToUrl( $destination ) ?? '',
 			type: 'application/zip',
 		);
 	}
 
-	private function addDirToZip( ZipArchive $zip, string $dir, string $internalPath ): void
+	/**
+	 * List every entry of an archive (see `archive()`) and check the limits, without writing anything.
+	 *
+	 * @param string[] $paths       Resolved absolute paths to archive (no duplicates).
+	 * @param string   $destination Resolved absolute path of the zip, skipped while walking.
+	 *
+	 * @return array<string, string|null>|WP_Error Entry name => absolute file path, or null for a
+	 *                                             directory entry (its name ends with `/`).
+	 */
+	private function planArchive( array $paths, string $destination ): array|WP_Error
 	{
-		$list = $this->wpfs->dirlist( $dir );
+		/** @var string[] $missing WP-relative paths that don't exist. */
+		$missing = [];
 
-		if ( ! is_array( $list ) ) return;
-
-		foreach ( $list as $name => $info ) {
-			$src = trailingslashit( $dir ) . $name;
-			$dst = trailingslashit( $internalPath ) . $name;
-
-			if ( $info['type'] === 'f' ) {
-				$content = $this->wpfs->get_contents( $src );
-
-				if ( $content !== false ) {
-					$zip->addFromString( $dst, $content );
-				}
-			} else {
-				$zip->addEmptyDir( $dst );
-				$this->addDirToZip( $zip, $src, $dst );
+		foreach ( $paths as $path ) {
+			if ( is_link( $path ) ) {
+				return new WP_Error(
+					code: 'is_symlink',
+					message: 'Symbolic links cannot be archived: ' . $this->fsPathToWpPath( $path ) . '.',
+					data: ['status' => 422]
+				);
 			}
 
+			if ( ! $this->wpfs->exists( $path ) ) {
+				$missing[] = (string) $this->fsPathToWpPath( $path );
+			}
 		}
+
+		if ( $missing !== [] ) {
+			return new WP_Error(
+				code: 'invalid_paths',
+				message: 'Some paths to archive do not exist: ' . implode( ', ', array_slice( $missing, 0, 10 ) )
+					. ( count( $missing ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 400, 'missing' => $missing]
+			);
+		}
+
+		$limits = $this->archiveLimits();
+
+		/** @var array<string, string|null> $entries */
+		$entries = [];
+
+		/** @var array<string, true> $top_names Lowercased top-level names already taken. */
+		$top_names   = [];
+		$total_bytes = 0;
+
+		foreach ( $paths as $path ) {
+			$name = $this->uniqueArchiveName( basename( $path ), $top_names );
+
+			if ( ! $this->wpfs->is_dir( $path ) ) {
+				$entries[ $name ] = $path;
+				$total_bytes     += (int) @filesize( $path );
+			} else {
+				$tree = $this->scanTree( $path );
+
+				if ( $tree === null ) {
+					return new WP_Error(
+						code: 'zip_failed',
+						message: 'Failed to list a directory to archive: ' . $this->fsPathToWpPath( $path ) . '.',
+						data: ['status' => 500]
+					);
+				}
+
+				$entries[ "$name/" ] = null;
+
+				foreach ( $tree as $rel => $type ) {
+					$abs = "$path/$rel";
+
+					// Never follow symlinks (loops, or links out of the tree); never include the zip itself.
+					if ( $type === 'l' || $this->isInside( $abs, $destination ) ) {
+						continue;
+					}
+
+					if ( $type === 'd' ) {
+						$entries[ "$name/$rel/" ] = null;
+					} else {
+						$entries[ "$name/$rel" ] = $abs;
+						$total_bytes            += (int) @filesize( $abs );
+					}
+				}
+			}
+
+			if ( count( $entries ) > $limits['max_entries'] ) {
+				return new WP_Error(
+					code: 'archive_too_many_entries',
+					message: "The archive would have more than {$limits['max_entries']} entries.",
+					data: ['status' => 413]
+				);
+			}
+
+			if ( $total_bytes > $limits['max_total_bytes'] ) {
+				return new WP_Error(
+					code: 'archive_too_large',
+					message: "The files to archive exceed {$limits['max_total_bytes']} bytes.",
+					data: ['status' => 413]
+				);
+			}
+		}
+
+		return $entries;
+	}
+
+	/**
+	 * `$name`, or `$name (2)`, `$name (3)`... (before the extension of a file) if already taken.
+	 *
+	 * @param array<string, true> $taken Lowercased names already used; `$name`'s result is added.
+	 */
+	private function uniqueArchiveName( string $name, array &$taken ): string
+	{
+		$candidate = $name;
+		$dot       = strrpos( $name, '.' );
+		$stem      = $dot === false || $dot === 0 ? $name : substr( $name, 0, $dot );
+		$extension = $dot === false || $dot === 0 ? '' : substr( $name, $dot );
+
+		for ( $i = 2; isset( $taken[ strtolower( $candidate ) ] ); $i++ ) {
+			$candidate = "$stem ($i)$extension";
+		}
+
+		$taken[ strtolower( $candidate ) ] = true;
+
+		return $candidate;
+	}
+
+	/**
+	 * Write a planned archive to `$destination` (must not exist). Files are added with
+	 * `ZipArchive::addFile()`, which streams them from disk when the archive is closed.
+	 * A partial archive is removed on failure.
+	 *
+	 * Note: `ZipArchive` always works on the local filesystem, whatever the `WP_Filesystem` method.
+	 *
+	 * @param array<string, string|null> $entries From `planArchive()`.
+	 */
+	private function writeArchive( string $destination, array $entries ): true|WP_Error
+	{
+		$failed = new WP_Error(
+			code: 'zip_failed',
+			message: 'Failed to create ZIP file.',
+			data: ['status' => 500]
+		);
+
+		$zip    = ( $this->zipFactory )();
+		$opened = $zip->open( $destination, ZipArchive::CREATE | ZipArchive::EXCL );
+
+		if ( $opened === ZipArchive::ER_EXISTS ) {
+			return new WP_Error(
+				code: 'archive_exists',
+				message: 'Archive already exists.',
+				data: ['status' => 409]
+			);
+		}
+
+		if ( $opened !== true ) {
+			return $failed;
+		}
+
+		$ok = true;
+
+		foreach ( $entries as $name => $file ) {
+			$name = (string) $name;
+			$ok   = $file === null
+				? $zip->addEmptyDir( rtrim( $name, '/' ) )
+				: $zip->addFile( $file, $name );
+
+			if ( ! $ok ) {
+				break;
+			}
+		}
+
+		if ( ! $ok ) {
+			$zip->unchangeAll();
+		}
+
+		// close() is where the archive is actually written; it can fail (disk full, permissions...).
+		$closed = @$zip->close();
+
+		if ( $ok && $closed ) {
+			return true;
+		}
+
+		clearstatcache( true, $destination );
+
+		if ( is_file( $destination ) ) {
+			@unlink( $destination );
+		}
+
+		return $failed;
+	}
+
+	/**
+	 * Archive creation limits, filterable with `file_explorer_archive_limits`.
+	 *
+	 * @return array{max_entries: int, max_total_bytes: int}
+	 */
+	private function archiveLimits(): array
+	{
+		$defaults = [
+			'max_entries'     => 10000,
+			'max_total_bytes' => 512 * 1024 * 1024,
+		];
+
+		/**
+		 * Filters the limits applied before creating an archive (checked before anything is written).
+		 *
+		 * @param array{max_entries: int, max_total_bytes: int} $limits Max entry count (files and
+		 *                                                              directories) and max total size
+		 *                                                              of the files, in bytes.
+		 */
+		$limits = apply_filters( 'file_explorer_archive_limits', $defaults );
+		$limits = is_array( $limits ) ? $limits : [];
+
+		return [
+			'max_entries'     => is_numeric( $limits['max_entries'] ?? null ) ? (int) $limits['max_entries'] : $defaults['max_entries'],
+			'max_total_bytes' => is_numeric( $limits['max_total_bytes'] ?? null ) ? (int) $limits['max_total_bytes'] : $defaults['max_total_bytes'],
+		];
 	}
 
 	/**
@@ -2369,6 +2588,8 @@ final class FileSystemService
 		/** @var array<string, 'd'|'f'|'l'> $entries */
 		$entries = [];
 
+		$real_dir = PHP_OS_FAMILY === 'Windows' ? realpath( $dir ) : false;
+
 		foreach ( $list as $name => $info ) {
 			$name = (string) $name;
 			$abs  = "$dir/$name";
@@ -2380,6 +2601,11 @@ final class FileSystemService
 
 			if ( ( $info['type'] ?? 'f' ) !== 'd' ) {
 				$entries[ $name ] = 'f';
+				continue;
+			}
+
+			if ( $real_dir !== false && $this->isWindowsJunction( $abs, $real_dir, $name ) ) {
+				$entries[ $name ] = 'l';
 				continue;
 			}
 
@@ -2396,6 +2622,29 @@ final class FileSystemService
 		}
 
 		return $entries;
+	}
+
+	/**
+	 * Whether a directory entry is a Windows junction (or other reparse point to a directory).
+	 *
+	 * PHP's `is_link()` is false for junctions, but `realpath()` resolves them: a plain
+	 * subdirectory's real path is its parent's real path plus its name.
+	 *
+	 * @param string $abs     Absolute path of the entry.
+	 * @param string $realDir `realpath()` of the parent directory.
+	 * @param string $name    Entry name.
+	 */
+	private function isWindowsJunction( string $abs, string $realDir, string $name ): bool
+	{
+		$real = realpath( $abs );
+
+		if ( $real === false ) {
+			return true; // A dangling junction.
+		}
+
+		$expected = rtrim( wp_normalize_path( $realDir ), '/' ) . '/' . $name;
+
+		return strtolower( wp_normalize_path( $real ) ) !== strtolower( $expected );
 	}
 
 	/**

@@ -644,10 +644,17 @@ Create a zip archive from selected files and directories
 
 `POST /wp-json/file-explorer/v1/archives`
 
-| Request Body Params | Required | Value Example                                                        |
-| ------------------- | -------- | -------------------------------------------------------------------- |
-| `paths`             | Yes      | `["wp-content/documents/file1.jpg", "wp-content/documents/folder1"]` |
-| `destination`       | Yes      | `"/wp-content/documents/my-arcive.zip"`                              |
+| Request Body Params | Required | Value Example                                                          |
+| ------------------- | -------- | ---------------------------------------------------------------------- |
+| `paths`             | Yes      | `["/wp-content/documents/file1.jpg", "/wp-content/documents/folder1"]` |
+| `destination`       | Yes      | `"/wp-content/documents/my-archive.zip"`                               |
+
+- Each path is stored under its base name; when two share one, the later ones get `name (2).ext`, `name (3).ext`...
+- Directories are archived with everything inside them, except **symbolic links** (never followed) and the archive itself.
+- The whole request fails, and nothing is written, if any path doesn't exist (400, `data.missing`), is a symbolic link (422) or is outside the sandbox or protected (403).
+- `destination` must end in `.zip` (400), its parent directory must exist (404; it's never created), and it must not exist yet (409).
+- Limits (413): 10,000 entries and 512 MiB of files by default; change them with the `file_explorer_archive_limits` filter (`max_entries`, `max_total_bytes`).
+- Files are streamed from disk, so large files don't need `memory_limit`. If writing fails (500), the partial archive is removed.
 
 **cURL example:**
 
@@ -658,12 +665,12 @@ curl -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "paths": [
-      "wp-content/documents/file1.jpg",
-      "wp-content/documents/file2.pdf",
-      "wp-content/documents/folder1",
-      "wp-content/documents/folder2",
+      "/wp-content/documents/file1.jpg",
+      "/wp-content/documents/file2.pdf",
+      "/wp-content/documents/folder1",
+      "/wp-content/documents/folder2"
     ],
-    "destination": "/wp-content/documents/my-arcive.zip"
+    "destination": "/wp-content/documents/my-archive.zip"
   }'
 ```
 
@@ -672,15 +679,16 @@ curl -X POST \
 {
   "success": true,
   "message": "Files archived successfully.",
-	"data": {
-		"name": "my-archive.zip",
-		"wppath": "/wp-content/documents/my-arcive.zip",
-		"permsn": "0644",
-		"size": 245760,
-		"lastmodunix": 1703097600,
-		"type": "image/jpeg",
-		"files": null,
-	}
+  "data": {
+    "name": "my-archive.zip",
+    "wppath": "/wp-content/documents/my-archive.zip",
+    "permsn": "0644",
+    "size": 245760,
+    "lastmodunix": 1703097600,
+    "type": "f",
+    "files": null,
+    "mime": "application/zip"
+  }
 }
 ```
 

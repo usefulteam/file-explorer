@@ -44,7 +44,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | done |
 | 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | done |
 | 12 | [Fix single and multiple upload](12-uploads.md) | P1 bug | 04, 10 | done |
-| 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | todo |
+| 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | done |
 | 14 | [Make filesystem access consistent (WP_Filesystem vs direct PHP)](14-filesystem-layer.md) | P2 robustness | 05, 11, 12, 13 | todo |
 | 15 | [Performance: lazy service, list limits](15-performance.md) | P2 perf | 03 | todo |
 | 16 | [Dead code, docblocks, Composer and README cleanup](16-cleanup-and-docs.md) | P3 hygiene | all others | todo |
@@ -61,7 +61,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 4 | 05, 10 | Zip extraction, path leaks | done |
 | 5 | 06, 07 | Capabilities, protected paths | done |
 | 6 | 08, 11 | chmod; copy, move and delete | done |
-| 7 | 12, 13 | Uploads, archive creation | todo |
+| 7 | 12, 13 | Uploads, archive creation | done |
 | 8 | 14, 15 | Filesystem layer, performance | todo |
 | 9 | 16 | Cleanup and docs | todo |
 
