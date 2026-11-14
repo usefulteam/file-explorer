@@ -333,8 +333,9 @@ final class FileSystemController extends BaseController
 	{
 		$zip_path    = $this->pathParam( $request, 'path' ) ?? '';
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
+		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
-		$result = $this->fsService->extractArchive( $zip_path, $destination );
+		$result = $this->fsService->extractArchive( $zip_path, $destination, $overwrite );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(

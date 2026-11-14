@@ -853,12 +853,26 @@ final class FileSystemService
 	/**
 	 * Extract a zip archive to a directory.
 	 *
+	 * The whole archive is checked before anything is written:
+	 * - every entry name must be a relative path without `..` segments, NUL/control characters
+	 *   or encoded traversal (backslashes count as separators); otherwise 422;
+	 * - entry count, total uncompressed size and compression ratio must stay within the
+	 *   `file_explorer_extract_limits` filter values; otherwise 413;
+	 * - unless `$overwrite` is true, no entry may land on an existing file; otherwise 409 with the
+	 *   conflicting top-level names in `data['conflicts']`. A file and a directory never replace
+	 *   each other, even with `$overwrite`.
+	 *
+	 * Missing parent directories are created. Each entry is resolved right before it's written
+	 * and must stay inside the destination. Write failures are collected and returned as a 500
+	 * (`data['failed']` lists the entry names); entries written before the failure are kept.
+	 *
 	 * @param string $zipPath     WP-relative path of the zip file.
-	 * @param string $destination WP-relative path of the destination directory.
+	 * @param string $destination WP-relative path of the destination directory (created if missing).
+	 * @param bool   $overwrite   Optional. Whether to overwrite existing files. Default false.
 	 *
 	 * @return ExtractResultData|WP_Error
 	 */
-	public function extractArchive( string $zipPath, string $destination ): ExtractResultData|WP_Error
+	public function extractArchive( string $zipPath, string $destination, bool $overwrite = false ): ExtractResultData|WP_Error
 	{
 		if ( $zipPath === '' ) {
 			return new WP_Error(
@@ -904,85 +918,522 @@ final class FileSystemService
 			);
 		}
 
-		$tmp     = wp_tempnam( basename( $zipPath ) );
-		$content = $this->wpfs->get_contents( $zipPath );
+		if ( $this->wpfs->exists( $destination ) && ! $this->wpfs->is_dir( $destination ) ) {
+			return new WP_Error(
+				code: 'not_a_directory',
+				message: 'Destination is not a directory.',
+				data: ['status' => 400]
+			);
+		}
 
-		if ( $content === false || file_put_contents( $tmp, $content ) === false ) {
+		/*
+		 * The direct filesystem reads the zip in place. Other transports (FTP, SSH) may not expose
+		 * it as a local file, so it's copied to a local temp file first and always removed after.
+		 */
+		$tmp = null;
+
+		try {
+			$local_zip = $zipPath;
+
+			if ( $this->wpfs->method !== 'direct' ) {
+				$tmp     = wp_tempnam( basename( $zipPath ) );
+				$content = $this->wpfs->get_contents( $zipPath );
+
+				if ( $content === false || file_put_contents( $tmp, $content ) === false ) {
+					return new WP_Error(
+						code: 'extract_failed',
+						message: 'Failed to copy ZIP to temp.',
+						data: ['status' => 500]
+					);
+				}
+
+				unset( $content );
+				$local_zip = $tmp;
+			}
+
+			$zip = new ZipArchive();
+
+			if ( $zip->open( $local_zip, ZipArchive::RDONLY ) !== true ) {
+				return new WP_Error(
+					code: 'zip_open_failed',
+					message: 'Failed to open ZIP file.',
+					data: ['status' => 422]
+				);
+			}
+
+			try {
+				return $this->extractOpenedZip( $zip, $destination, $overwrite );
+			} finally {
+				$zip->close();
+			}
+		} finally {
+			if ( $tmp !== null && file_exists( $tmp ) ) {
+				unlink( $tmp );
+			}
+		}
+	}
+
+	/**
+	 * Check, then extract an opened zip into `$destination` (see `extractArchive()`).
+	 *
+	 * @param ZipArchive $zip         The opened archive.
+	 * @param string     $destination Resolved absolute destination directory.
+	 * @param bool       $overwrite   Whether to overwrite existing files.
+	 */
+	private function extractOpenedZip( ZipArchive $zip, string $destination, bool $overwrite ): ExtractResultData|WP_Error
+	{
+		$plan = $this->planExtraction( $zip );
+
+		if ( $plan instanceof WP_Error ) {
+			return $plan;
+		}
+
+		$free_space = @disk_free_space( $this->wpfs->is_dir( $destination ) ? $destination : $this->basePath );
+
+		if ( is_float( $free_space ) && $free_space < $plan['total_bytes'] ) {
+			return new WP_Error(
+				code: 'insufficient_storage',
+				message: 'Not enough free disk space to extract the archive.',
+				data: ['status' => 507]
+			);
+		}
+
+		/** @var array<string, true> $conflicts Top-level names of conflicting entries. */
+		$conflicts = [];
+
+		foreach ( $plan['dirs'] as $rel => $_ ) {
+			$target = "$destination/$rel";
+
+			if ( $this->wpfs->exists( $target ) && ! $this->wpfs->is_dir( $target ) ) {
+				$conflicts[ explode( '/', $rel, 2 )[0] ] = true;
+			}
+		}
+
+		foreach ( $plan['files'] as $rel => $_ ) {
+			$target = "$destination/$rel";
+
+			if ( $this->wpfs->exists( $target ) && ( ! $overwrite || $this->wpfs->is_dir( $target ) ) ) {
+				$conflicts[ explode( '/', $rel, 2 )[0] ] = true;
+			}
+		}
+
+		if ( $conflicts !== [] ) {
+			$names = array_keys( $conflicts );
+
+			return new WP_Error(
+				code: 'target_exists',
+				message: 'Some archive entries already exist at the destination: ' . implode( ', ', $names ) . '.',
+				data: ['status' => 409, 'conflicts' => $names]
+			);
+		}
+
+		if ( ! $this->makeDirectory( $destination ) ) {
 			return new WP_Error(
 				code: 'extract_failed',
-				message: 'Failed to copy ZIP to temp.',
+				message: 'Failed to create the destination directory.',
 				data: ['status' => 500]
 			);
 		}
 
-		$zip = new ZipArchive();
+		$real_destination = realpath( $destination );
 
-		if ( $zip->open( $tmp ) !== true ) {
+		if ( $real_destination === false ) {
 			return new WP_Error(
-				code: 'zip_open_failed',
-				message: 'Failed to open ZIP file.',
+				code: 'extract_failed',
+				message: 'Failed to create the destination directory.',
 				data: ['status' => 500]
 			);
 		}
+
+		$real_destination = rtrim( wp_normalize_path( $real_destination ), '/' );
+
+		// Every entry must stay inside the destination, including through existing symlinks.
+		foreach ( array_merge( array_keys( $plan['dirs'] ), array_keys( $plan['files'] ) ) as $rel ) {
+			if ( $this->resolveArchiveEntry( $destination, $real_destination, (string) $rel ) === null ) {
+				return new WP_Error(
+					code: 'unsafe_path',
+					message: "Archive entry \"$rel\" would be extracted outside the destination.",
+					data: ['status' => 403]
+				);
+			}
+		}
+
+		/** @var string[] $failed */
+		$failed = [];
+
+		foreach ( $plan['dirs'] as $rel => $_ ) {
+			$rel  = (string) $rel;
+			$path = $this->resolveArchiveEntry( $destination, $real_destination, $rel );
+
+			if ( $path === null || ! $this->makeDirectory( $path ) ) {
+				$failed[] = "$rel/";
+			}
+		}
+
+		foreach ( $plan['files'] as $rel => $entry ) {
+			$rel  = (string) $rel;
+			$path = $this->resolveArchiveEntry( $destination, $real_destination, $rel );
+
+			if (
+				$path === null
+				|| ! $this->makeDirectory( wp_normalize_path( dirname( $path ) ) )
+				|| ! $this->writeZipEntry( $zip, $entry['index'], $entry['size'], $path, $overwrite )
+			) {
+				$failed[] = $rel;
+			}
+		}
+
+		if ( $failed !== [] ) {
+			return new WP_Error(
+				code: 'extract_failed',
+				message: 'Failed to extract some archive entries: ' . implode( ', ', array_slice( $failed, 0, 10 ) )
+					. ( count( $failed ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 500, 'failed' => $failed]
+			);
+		}
+
+		clearstatcache();
 
 		/** @var FsItemData[] $top_level_items */
 		$top_level_items = [];
 
-		for ( $i = 0; $i < $zip->numFiles; $i++ ) {
-			$entry = $zip->getNameIndex( $i );
+		foreach ( $plan['top'] as $name => $type ) {
+			$path        = "$destination/$name";
+			$permsn      = @fileperms( $path );
+			$file_size   = @filesize( $path );
+			$lastmodunix = @filemtime( $path );
 
-			if ( $entry === false ) {
-				continue;
-			}
-
-			$fullPath = trailingslashit( $destination ) . $entry;
-
-			// Check if this is a top-level item (no parent directory in the path)
-			$is_top_level = strpos( trim( $entry, '/' ), '/' ) === false;
-
-			$permsn      = fileperms( $entry );
-			$file_size   = filesize( $entry );
-			$lastmodunix = filemtime( $entry );
-
-			if ( str_ends_with( $entry, '/' ) ) {
-				$this->wpfs->mkdir( $fullPath, FS_CHMOD_DIR, true );
-
-				// Add to top-level items if it's a top-level directory
-				if ( $is_top_level ) {
-					$top_level_items[] = new FsItemData(
-						name: basename( $entry ),
-						wppath: $this->fsPathToWpPath( $entry ),
-						permsn: $permsn === false ? null : substr( sprintf( '%o', $permsn ), -4 ),
-						size: $file_size === false ? null : $file_size,
-						lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-						type: 'd',
-					);
-				}
-			} else {
-				$content = $zip->getFromIndex( $i );
-				$this->wpfs->put_contents( $fullPath, $content, FS_CHMOD_FILE );
-
-				// Add to top-level items if it's a top-level file
-				if ( $is_top_level ) {
-					$top_level_items[] = new FsItemData(
-						name: basename( $entry ),
-						wppath: $this->fsPathToWpPath( $entry ),
-						permsn: $permsn === false ? null : substr( sprintf( '%o', $permsn ), -4 ),
-						size: $file_size === false ? null : $file_size,
-						lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-						type: 'f',
-					);
-				}
-			}
+			$top_level_items[] = new FsItemData(
+				name: (string) $name,
+				wppath: $this->fsPathToWpPath( $path ),
+				permsn: $permsn === false ? '' : substr( sprintf( '%o', $permsn ), -4 ),
+				size: $file_size === false ? null : $file_size,
+				lastmodunix: $lastmodunix === false ? null : $lastmodunix,
+				type: $type,
+			);
 		}
-
-		$zip->close();
-		unlink( $tmp );
 
 		return new ExtractResultData(
 			dir: $destination,
 			items: $top_level_items,
 		);
+	}
+
+	/**
+	 * Validate every entry of a zip and build the extraction plan, without writing anything.
+	 *
+	 * @return array{
+	 *     dirs: array<string, true>,
+	 *     files: array<string, array{index: int, size: int}>,
+	 *     top: array<string, 'd'|'f'>,
+	 *     total_bytes: int
+	 * }|WP_Error `dirs` holds explicit and implicit (parent) directories, keyed by relative path.
+	 */
+	private function planExtraction( ZipArchive $zip ): array|WP_Error
+	{
+		$limits = $this->extractLimits();
+
+		if ( $zip->numFiles > $limits['max_entries'] ) {
+			return new WP_Error(
+				code: 'archive_too_many_entries',
+				message: "Archive has more than {$limits['max_entries']} entries.",
+				data: ['status' => 413]
+			);
+		}
+
+		/** @var array<string, true> $dirs */
+		$dirs = [];
+
+		/** @var array<string, array{index: int, size: int}> $files */
+		$files = [];
+
+		/** @var array<string, 'd'|'f'> $top */
+		$top = [];
+
+		/** @var string[] $unsafe */
+		$unsafe = [];
+
+		$total_bytes      = 0;
+		$compressed_bytes = 0;
+
+		for ( $i = 0; $i < $zip->numFiles; $i++ ) {
+			$stat = $zip->statIndex( $i );
+
+			if ( $stat === false ) {
+				return new WP_Error(
+					code: 'zip_invalid',
+					message: 'Failed to read an archive entry.',
+					data: ['status' => 422]
+				);
+			}
+
+			$name = (string) $stat['name'];
+			$rel  = $this->safeArchiveEntryPath( $name );
+
+			if ( $rel === null ) {
+				$unsafe[] = $name;
+				continue;
+			}
+
+			if ( $rel === '' ) {
+				continue; // e.g. "./"
+			}
+
+			// TODO(task-07): apply the protected-path / executable file type policy (.php, .phtml, .phar, .htaccess, ...) to `$rel` here.
+
+			$is_dir   = str_ends_with( str_replace( '\\', '/', $name ), '/' );
+			$segments = explode( '/', $rel );
+
+			// Every ancestor is an (implicit) directory.
+			for ( $depth = 1; $depth < count( $segments ); $depth++ ) {
+				$dirs[ implode( '/', array_slice( $segments, 0, $depth ) ) ] = true;
+			}
+
+			if ( $is_dir ) {
+				$dirs[ $rel ] = true;
+			} elseif ( isset( $files[ $rel ] ) ) {
+				$unsafe[] = $name; // Duplicate after normalization (e.g. `a/b` and `a\b`).
+				continue;
+			} else {
+				$files[ $rel ] = [ 'index' => $i, 'size' => (int) $stat['size'] ];
+				$total_bytes  += (int) $stat['size'];
+			}
+
+			$compressed_bytes += (int) $stat['comp_size'];
+
+			$top[ $segments[0] ] = ( count( $segments ) > 1 || $is_dir ) ? 'd' : ( $top[ $segments[0] ] ?? 'f' );
+		}
+
+		// A path can't be both a file and a directory.
+		foreach ( $files as $rel => $_ ) {
+			if ( isset( $dirs[ $rel ] ) ) {
+				$unsafe[] = (string) $rel;
+			}
+		}
+
+		if ( $unsafe !== [] ) {
+			return new WP_Error(
+				code: 'unsafe_archive_entry',
+				message: 'Archive contains unsafe or conflicting entry names: ' . implode( ', ', array_slice( $unsafe, 0, 10 ) )
+					. ( count( $unsafe ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 422, 'entries' => $unsafe]
+			);
+		}
+
+		if ( $total_bytes > $limits['max_total_bytes'] ) {
+			return new WP_Error(
+				code: 'archive_too_large',
+				message: "Archive uncompressed size exceeds {$limits['max_total_bytes']} bytes.",
+				data: ['status' => 413]
+			);
+		}
+
+		if (
+			$total_bytes > $limits['ratio_threshold_bytes']
+			&& ( $compressed_bytes === 0 || $total_bytes / $compressed_bytes > $limits['max_ratio'] )
+		) {
+			return new WP_Error(
+				code: 'archive_ratio_exceeded',
+				message: "Archive compression ratio exceeds {$limits['max_ratio']}.",
+				data: ['status' => 413]
+			);
+		}
+
+		return [
+			'dirs'        => $dirs,
+			'files'       => $files,
+			'top'         => $top,
+			'total_bytes' => $total_bytes,
+		];
+	}
+
+	/**
+	 * Archive extraction limits, filterable with `file_explorer_extract_limits`.
+	 *
+	 * @return array{max_entries: int, max_total_bytes: int, max_ratio: float, ratio_threshold_bytes: int}
+	 */
+	private function extractLimits(): array
+	{
+		$defaults = [
+			'max_entries'           => 10000,
+			'max_total_bytes'       => 512 * 1024 * 1024,
+			'max_ratio'             => 100.0,
+			// The ratio check only applies above this uncompressed size, so small, highly
+			// compressible files (e.g. a text file of repeated lines) aren't rejected.
+			'ratio_threshold_bytes' => 1024 * 1024,
+		];
+
+		/**
+		 * Filters the limits applied before extracting an archive (checked before anything is written).
+		 *
+		 * @param array{
+		 *     max_entries: int,
+		 *     max_total_bytes: int,
+		 *     max_ratio: float,
+		 *     ratio_threshold_bytes: int
+		 * } $limits Max entry count, max total uncompressed bytes, max uncompressed/compressed
+		 *           ratio, and the uncompressed size above which the ratio check applies.
+		 */
+		$limits = apply_filters( 'file_explorer_extract_limits', $defaults );
+		$limits = is_array( $limits ) ? $limits : [];
+
+		return [
+			'max_entries'           => is_numeric( $limits['max_entries'] ?? null ) ? (int) $limits['max_entries'] : $defaults['max_entries'],
+			'max_total_bytes'       => is_numeric( $limits['max_total_bytes'] ?? null ) ? (int) $limits['max_total_bytes'] : $defaults['max_total_bytes'],
+			'max_ratio'             => is_numeric( $limits['max_ratio'] ?? null ) ? (float) $limits['max_ratio'] : $defaults['max_ratio'],
+			'ratio_threshold_bytes' => is_numeric( $limits['ratio_threshold_bytes'] ?? null ) ? (int) $limits['ratio_threshold_bytes'] : $defaults['ratio_threshold_bytes'],
+		];
+	}
+
+	/**
+	 * Normalize a zip entry name to a safe relative path.
+	 *
+	 * Backslashes count as separators; empty and `.` segments are dropped.
+	 *
+	 * @return string|null The relative path without leading/trailing slashes (`''` for e.g. `./`),
+	 *                     or null if the name is unsafe: empty, NUL/control characters, absolute
+	 *                     (`/x`, `\\x`, `C:/x`, `C:x`), a `..` segment, an encoded traversal
+	 *                     segment, or (on Windows) a `:` anywhere (alternate data streams).
+	 */
+	private function safeArchiveEntryPath( string $name ): ?string
+	{
+		if ( $name === '' || $this->hasControlChars( $name ) ) {
+			return null;
+		}
+
+		$name = str_replace( '\\', '/', $name );
+
+		if ( str_starts_with( $name, '/' ) || preg_match( '/^[A-Za-z]:/', $name ) === 1 ) {
+			return null;
+		}
+
+		if ( PHP_OS_FAMILY === 'Windows' && str_contains( $name, ':' ) ) {
+			return null;
+		}
+
+		/** @var string[] $segments */
+		$segments = [];
+
+		foreach ( explode( '/', $name ) as $segment ) {
+			if ( $segment === '' || $segment === '.' ) {
+				continue;
+			}
+
+			if ( $segment === '..' || $this->isEncodedTraversal( $segment ) ) {
+				return null;
+			}
+
+			$segments[] = $segment;
+		}
+
+		return implode( '/', $segments );
+	}
+
+	/**
+	 * Resolve an archive entry inside the destination with the sandbox resolver.
+	 *
+	 * @param string $destination     Resolved absolute destination directory.
+	 * @param string $realDestination Canonical (`realpath()`ed, normalized) destination.
+	 * @param string $rel             Entry path from `safeArchiveEntryPath()`.
+	 *
+	 * @return string|null Absolute path, or null if it's rejected by `resolve()`, lies outside the
+	 *                     destination, or its longest existing ancestor resolves (through a
+	 *                     symlink) outside the canonical destination.
+	 */
+	private function resolveArchiveEntry( string $destination, string $realDestination, string $rel ): ?string
+	{
+		$path = $this->resolve( rtrim( $this->fsPathToWpPath( $destination ), '/' ) . "/$rel" );
+
+		if ( $path instanceof WP_Error || ! $this->isInside( $path, $destination ) ) {
+			return null;
+		}
+
+		$real_ancestor = $this->realAncestor( $path );
+
+		if ( $real_ancestor === false || ! $this->isInside( $real_ancestor, $realDestination ) ) {
+			return null;
+		}
+
+		return $path;
+	}
+
+	/**
+	 * Write one zip entry to `$path`. Streams on the direct filesystem; reads it into memory otherwise.
+	 *
+	 * The entry is read up to its declared size plus one byte, so a lying header can't make it
+	 * write more than was checked against the limits. A partial file is removed.
+	 *
+	 * @return bool Whether exactly `$size` bytes were written.
+	 */
+	private function writeZipEntry( ZipArchive $zip, int $index, int $size, string $path, bool $overwrite ): bool
+	{
+		// Re-check right before writing (the tree may have changed since the conflict check).
+		if ( $this->wpfs->exists( $path ) && ( ! $overwrite || $this->wpfs->is_dir( $path ) ) ) {
+			return false;
+		}
+
+		if ( $this->wpfs->method === 'direct' ) {
+			$in = $zip->getStreamIndex( $index );
+
+			if ( $in === false ) {
+				return false;
+			}
+
+			$out = @fopen( $path, 'wb' );
+
+			if ( $out === false ) {
+				fclose( $in );
+				return false;
+			}
+
+			$written = stream_copy_to_stream( $in, $out, $size + 1 );
+
+			fclose( $in );
+			fclose( $out );
+
+			$ok = $written === $size;
+		} else {
+			$content = $zip->getFromIndex( $index, $size + 1 );
+			$ok      = is_string( $content )
+				&& strlen( $content ) === $size
+				&& $this->wpfs->put_contents( $path, $content, FS_CHMOD_FILE );
+		}
+
+		if ( ! $ok ) {
+			if ( $this->wpfs->is_file( $path ) ) {
+				$this->wpfs->delete( $path );
+			}
+
+			return false;
+		}
+
+		$this->wpfs->chmod( $path, FS_CHMOD_FILE );
+
+		return true;
+	}
+
+	/**
+	 * Create a directory and its missing parents inside the sandbox root.
+	 *
+	 * @param string $dir Absolute normalized path without trailing slash.
+	 */
+	private function makeDirectory( string $dir ): bool
+	{
+		if ( $this->wpfs->is_dir( $dir ) ) {
+			return true;
+		}
+
+		if ( ! $this->isInside( $dir, $this->basePath ) || $dir === $this->basePath ) {
+			return false;
+		}
+
+		$parent = wp_normalize_path( dirname( $dir ) );
+
+		if ( $parent !== $dir && ! $this->makeDirectory( $parent ) ) {
+			return false;
+		}
+
+		return $this->wpfs->mkdir( $dir, FS_CHMOD_DIR ) || $this->wpfs->is_dir( $dir );
 	}
 
 	/**
@@ -1197,6 +1648,34 @@ final class FileSystemService
 	 */
 	private function realPathAllowed( string $path ): bool
 	{
+		$real_probe = $this->realAncestor( $path );
+
+		if ( $real_probe !== false && $this->isInside( $real_probe, $this->realBasePath ) ) {
+			return true;
+		}
+
+		/**
+		 * Filters whether a path may resolve (through a symlink) to a location outside the root.
+		 *
+		 * Off by default. Enable it on hosts where e.g. `wp-content/uploads` is a symlink to
+		 * another mount. `..` traversal is rejected regardless of this filter.
+		 *
+		 * @param bool   $allow Whether to allow the escape. Default false.
+		 * @param string $path  The lexically resolved absolute path.
+		 */
+		return (bool) apply_filters( 'file_explorer_allow_symlink_escape', false, $path );
+	}
+
+	/**
+	 * `realpath()` of the longest existing ancestor of `$path` (the path itself if it exists,
+	 * including a dangling symlink, which makes `realpath()` fail).
+	 *
+	 * @param string $path Absolute, lexically resolved path that starts with `$this->basePath`.
+	 *
+	 * @return string|false Normalized canonical path without trailing slash, or false.
+	 */
+	private function realAncestor( string $path ): string|false
+	{
 		$probe = $path;
 
 		while ( $probe !== $this->basePath && ! file_exists( $probe ) && ! is_link( $probe ) ) {
@@ -1211,20 +1690,7 @@ final class FileSystemService
 
 		$real_probe = realpath( $probe );
 
-		if ( $real_probe !== false && $this->isInside( wp_normalize_path( $real_probe ), $this->realBasePath ) ) {
-			return true;
-		}
-
-		/**
-		 * Filters whether a path may resolve (through a symlink) to a location outside the root.
-		 *
-		 * Off by default. Enable it on hosts where e.g. `wp-content/uploads` is a symlink to
-		 * another mount. `..` traversal is rejected regardless of this filter.
-		 *
-		 * @param bool   $allow Whether to allow the escape. Default false.
-		 * @param string $path  The lexically resolved absolute path.
-		 */
-		return (bool) apply_filters( 'file_explorer_allow_symlink_escape', false, $path );
+		return $real_probe === false ? false : rtrim( wp_normalize_path( $real_probe ), '/' );
 	}
 
 	/**

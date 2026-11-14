@@ -182,6 +182,7 @@ final readonly class ApiRoutes
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip' ),
 				'destination' => $this->pathArg( 'Destination directory path (relative to WP root dir) for extraction.' ),
+				'overwrite'   => $this->boolArg( 'Whether to overwrite existing files at the destination.', default: false ),
 			],
 		] );
 	}

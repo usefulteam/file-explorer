@@ -36,7 +36,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 02 | [Add a unit-test harness](02-test-harness.md) | P0 enabler | 01 | done |
 | 03 | [Fix REST route registration (`?action=` routes are unreachable)](03-fix-rest-routes.md) | P0 blocker | 01 | done |
 | 04 | [Canonical path resolver and sandbox (path traversal)](04-path-sandbox.md) | P0 security | 02 | done |
-| 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | todo |
+| 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | done |
 | 06 | [Capability checks, multisite and `DISALLOW_FILE_*`](06-capabilities.md) | P1 security | 03 | todo |
 | 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | todo |
 | 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | todo |

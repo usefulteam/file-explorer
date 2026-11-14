@@ -45,4 +45,4 @@ The service gets `$wp_filesystem` (a `WP_Filesystem_Base`), which may be the **d
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 4, task 05) `extractArchive()` branches on `$this->wpfs->method === 'direct'`: direct opens the zip in place and streams entries with native `fopen()` + `stream_copy_to_stream()` (`writeZipEntry()`). Other transports copy the zip to a `wp_tempnam()` file (removed in a `finally`) and write with `getFromIndex()` + `$wpfs->put_contents()`. Conflict and size checks use `$wpfs`, and the symlink containment check uses native `realpath()` (`realAncestor()`). Directories are created with the new private `makeDirectory()` (recursive `$wpfs->mkdir`), which could replace the unused `ensureDirectory()`/`wp_mkdir_p`.
