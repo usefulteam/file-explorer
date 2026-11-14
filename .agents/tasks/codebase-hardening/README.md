@@ -38,7 +38,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 06 | [Capability checks, multisite and `DISALLOW_FILE_*`](06-capabilities.md) | P1 security | 03 | todo |
 | 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | todo |
 | 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | todo |
-| 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | todo |
+| 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | done |
 | 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | todo |
 | 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | todo |
 | 12 | [Fix single and multiple upload](12-uploads.md) | P1 bug | 04, 10 | todo |

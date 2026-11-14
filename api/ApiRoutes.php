@@ -30,25 +30,12 @@ final readonly class ApiRoutes
 		add_action( 'rest_api_init', [ $this, 'handleRestApiInit' ] );
 	}
 
+	/**
+	 * CORS is left to WordPress core (`rest_send_cors_headers()`); this plugin sends no CORS headers.
+	 */
 	public function handleRestApiInit(): void
 	{
-		$this->addCorsSupport();
 		$this->registerRoutes();
-	}
-
-	/**
-	 * Add CORs suppot to the request.
-	 */
-	public function addCorsSupport(): void
-	{
-		$allowed_headers = 'X-Requested-With, X-WP-Nonce, Content-Type, Content-Disposition, Accept, Origin, Authorization, Cookie';
-
-		header( sprintf( 'Access-Control-Allow-Headers: %s', $allowed_headers ) );
-
-		header( 'Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS' );
-		header( 'Access-Control-Allow-Credentials: true' );
-		header( 'Access-Control-Expose-Headers: X-WP-Total, X-WP-TotalPages, Link, Content-Disposition' );
-		header( 'Access-Control-Allow-Origin: ' . site_url() );
 	}
 
 	/**

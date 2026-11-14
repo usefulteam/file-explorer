@@ -53,4 +53,5 @@ public function addCorsSupport(): void {
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 1, done) The user may later add clients on the front end (same site) and a mobile app. Only step 1 was implemented. The opt-in filter (step 2) was not added because WP core's `rest_send_cors_headers()` (on `rest_pre_serve_request`) already reflects any `Origin` with credentials, allows PATCH and sends `Vary: Origin`. Native mobile apps aren't subject to CORS at all and should use Application Passwords. A plugin-level filter would only duplicate core's headers.
+- Possible follow-up: if the user wants to *restrict* which origins can call `/file-explorer/v1/*`, that means overriding core's behaviour for this namespace on `rest_pre_serve_request`, for example with a `file_explorer_cors_allowed_origins` allow-list. Ask first.

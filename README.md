@@ -1,3 +1,12 @@
+## Authentication
+
+The plugin has no token (Bearer/JWT) authentication of its own. Every endpoint requires an authenticated WordPress user, using one of:
+
+- **Cookie + nonce** (same-origin, e.g. a UI inside `wp-admin`): send the logged-in cookies plus an `X-WP-Nonce` header created with `wp_create_nonce( 'wp_rest' )`.
+- **Application Passwords** (scripts, external or mobile clients): create one under *Users → Profile → Application Passwords* and send it with HTTP Basic auth, e.g. `curl -u "USERNAME:APPLICATION_PASSWORD"`. Only use this over HTTPS.
+
+The plugin sends no CORS headers itself; cross-origin requests are handled by WordPress core's REST CORS behaviour.
+
 ## API Response Examples
 
 Below are example requests demonstrating how to interact with each API endpoint.
@@ -19,17 +28,17 @@ List files and directories in a specified path.
 ```bash
 # List files in root directory:
 curl -X GET "https://your-domain.com/wp-json/file-explorer/v1/files" \
-  -H "Authorization: Bearer YOUR_TOKEN_HERE" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
 	-H "Content-Type: application/json"
 
 # List files in a specific directory:
 curl -X GET "https://your-domain.com/wp-json/file-explorer/v1/files?path=/wp-content/images" \
-  -H "Authorization: Bearer YOUR_TOKEN_HERE" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
 	-H "Content-Type: application/json"
 
 # Using all optional URL query params:
 curl -X GET "https://your-domain.com/wp-json/file-explorer/v1/files?path=/wp-content/images&include_hidden=true&recursive=true" \
-  -H "Authorization: Bearer YOUR_TOKEN_HERE" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
 	-H "Content-Type: application/json"
 
 ```
@@ -88,7 +97,7 @@ Rename a file or directory to a new name.
 # Rename a file
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/rename" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/images/old-image.jpg",
@@ -98,7 +107,7 @@ curl -X PATCH \
 # Rename a directory
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/rename" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
     "path": "/wp-content/documents/old-dir",
@@ -148,12 +157,12 @@ Delete a file or directory from the server
 # Delete a file
 curl -X DELETE \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?path=/wp-content/documents/some-document.pdf" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+  -u "USERNAME:APPLICATION_PASSWORD"
 
 # Delete a directory
 curl -X DELETE \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?path=/wp-content/documents" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN"
+  -u "USERNAME:APPLICATION_PASSWORD"
 ```
 
 **Success response example (200):**
@@ -190,7 +199,7 @@ Copy a file or directory.
 # Copy a file
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/copy" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/images/image.jpg",
@@ -200,7 +209,7 @@ curl -X POST \
 # Copy a directory
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/copy" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/source-folder",
@@ -256,7 +265,7 @@ including the new name.
 # Move a file
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/images/image.jpg",
@@ -266,7 +275,7 @@ curl -X PATCH \
 # Move "documents" directory from "wp-content" to "wp-content/themes".
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/documents",
@@ -277,7 +286,7 @@ curl -X PATCH \
 # Move "documents" directory from "wp-content" to "wp-content/themes" and rename it to "new-documents".
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/move" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/documents",
@@ -327,16 +336,14 @@ Upload a single file to the server
 ```bash
 # Upload a file to WordPress's default upload directory
 curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upload" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -F "file=@/path/to/your/file.jpg"
 
 # Upload a file to a specific directory
 curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upload" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
-  -F "file=@/path/to/your/file.jpg" \n
-	-d '{
-		"destination": "/wp-content/assets-dir"
-  }'
+  -u "USERNAME:APPLICATION_PASSWORD" \
+  -F "file=@/path/to/your/file.jpg" \
+  -F "destination=/wp-content/assets-dir"
 
 ```
 
@@ -382,19 +389,17 @@ Upload multiple files to the server in a single request.
 # Upload multiple files to WordPress's default upload directory
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/batch-upload" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -F "files[]=@/path/to/file1.jpg" \
   -F "files[]=@/path/to/file2.png"
 
 # Upload multiple files to a specific directory
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/batch-upload" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -F "files[]=@/path/to/file1.jpg" \
   -F "files[]=@/path/to/file2.png" \
-	-d '{
-		"destination": "/wp-content/assets-dir"
-  }'
+  -F "destination=/wp-content/assets-dir"
 ```
 
 **Success response example (200):**
@@ -485,7 +490,7 @@ Create a zip archive from selected files and directories
 ```bash
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
     "paths": [
@@ -540,7 +545,7 @@ Extract a zip archive to a specified destination directory
 ```bash
 curl -X POST \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/archives/extract" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
 	-d '{
 		"path": "/wp-content/documents/my-arcive.zip",
@@ -624,7 +629,7 @@ Change permissions of a file or directory.
 # Update permissions for a file.
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/public/images/image.jpg",
@@ -634,7 +639,7 @@ curl -X PATCH \
 # Update permissions for a directory.
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/custom-dir",
@@ -644,7 +649,7 @@ curl -X PATCH \
 # Update permissions for a directory and recursively for subdirectories and files (not recommended).
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
 		"path": "/wp-content/custom-dir",

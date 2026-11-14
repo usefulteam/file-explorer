@@ -54,4 +54,6 @@
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 1) `composer.json` has an empty `require`. Consider adding `"php": ">=8.3"` so Composer's platform check matches the plugin header. Removing Dotenv also removed the generated `vendor/composer/platform_check.php`.
+- (Batch 1) README: the third chmod cURL example says "recursively" but its body has no `"recursive": true`. The JSON examples also contain trailing commas, which makes them invalid JSON.
+- (Batch 1) `FileSystemController::none()` was already removed in task 03.
