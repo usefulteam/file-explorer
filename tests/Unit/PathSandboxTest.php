@@ -214,8 +214,9 @@ final class PathSandboxTest extends TestCase
 		// Via traversal from the root…
 		$this->assertInstanceOf( WP_Error::class, $this->service->resolve( '/../' . basename( $this->sibling ) . '/x' ) );
 
-		// …and the boundary-aware prefix strip doesn't treat it as inside the root either.
-		$this->assertSame( '/' . ltrim( $this->sibling . '/x', '/' ), $this->service->fsPathToWpPath( $this->sibling . '/x' ) );
+		// …and the boundary-aware prefix strip doesn't treat it as inside the root either
+		// (outside paths map to null since task 10, so they can't leak into responses).
+		$this->assertNull( $this->service->fsPathToWpPath( $this->sibling . '/x' ) );
 	}
 
 	public function testSiblingDirectoryIsRejectedWithExplicitBasePath(): void

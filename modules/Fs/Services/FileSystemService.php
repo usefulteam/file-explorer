@@ -194,7 +194,7 @@ final class FileSystemService
 			);
 		}
 
-		$destination = $this->resolve( $this->fsPathToWpPath( dirname( $source ) ) . "/$new_name" );
+		$destination = $this->resolve( ( $this->fsPathToWpPath( dirname( $source ) ) ?? '' ) . "/$new_name" );
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
@@ -240,7 +240,7 @@ final class FileSystemService
 			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
 			size: $file_size === false ? null : $file_size,
 			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'dir' : 'file',
+			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
 		);
 	}
 
@@ -393,7 +393,7 @@ final class FileSystemService
 			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
 			size: $file_size === false ? null : $file_size,
 			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'dir' : 'file',
+			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
 		);
 	}
 
@@ -481,7 +481,7 @@ final class FileSystemService
 			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
 			size: $file_size === false ? null : $file_size,
 			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'dir' : 'file',
+			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
 		);
 	}
 
@@ -578,7 +578,7 @@ final class FileSystemService
 		if ( isset( $result['error'] ) ) {
 			return new WP_Error(
 				code: 'upload_error',
-				message: $result['error'],
+				message: $this->scrubPaths( $result['error'] ),
 				data: ['status' => 500]
 			);
 		}
@@ -705,7 +705,7 @@ final class FileSystemService
 
 			$results[] = isset( $result['error'] ) ? new WP_Error(
 				code: 'upload_error',
-				message: $result['error'],
+				message: $this->scrubPaths( $result['error'] ),
 				data: ['status' => 500]
 			) : WpUploadResultData::fromArray( $result );
 		}
@@ -1114,7 +1114,7 @@ final class FileSystemService
 		}
 
 		return new ExtractResultData(
-			dir: $destination,
+			dir: $this->fsPathToWpPath( $destination ) ?? '/',
 			items: $top_level_items,
 		);
 	}
@@ -1342,7 +1342,13 @@ final class FileSystemService
 	 */
 	private function resolveArchiveEntry( string $destination, string $realDestination, string $rel ): ?string
 	{
-		$path = $this->resolve( rtrim( $this->fsPathToWpPath( $destination ), '/' ) . "/$rel" );
+		$destination_wp = $this->fsPathToWpPath( $destination );
+
+		if ( $destination_wp === null ) {
+			return null;
+		}
+
+		$path = $this->resolve( rtrim( $destination_wp, '/' ) . "/$rel" );
 
 		if ( $path instanceof WP_Error || ! $this->isInside( $path, $destination ) ) {
 			return null;
@@ -1514,7 +1520,7 @@ final class FileSystemService
 			permsn: sprintf( '%04o', $mode ),
 			size: null,
 			lastmodunix: null,
-			type: 'f',
+			type: $this->wpfs->is_dir( $path ) ? 'd' : 'f',
 		);
 	}
 
@@ -1605,13 +1611,13 @@ final class FileSystemService
 	 *
 	 * Only a leading root prefix (the root as given, or its canonical form) is stripped, on a
 	 * directory boundary. The result always starts with a slash and never ends with one
-	 * (the root itself is `/`). A path outside the root is returned with a leading slash
-	 * but otherwise unchanged.
+	 * (the root itself is `/`). A path outside the root gives null, so it can never leak
+	 * into a response.
 	 *
 	 * @param string $fsPath The absolute file system path.
-	 * @return string
+	 * @return string|null WP-relative path, or null if `$fsPath` is outside the root.
 	 */
-	public function fsPathToWpPath( string $fsPath ): string
+	public function fsPathToWpPath( string $fsPath ): ?string
 	{
 		$fsPath = untrailingslashit( wp_normalize_path( $fsPath ) );
 
@@ -1623,7 +1629,22 @@ final class FileSystemService
 			}
 		}
 
-		return '/' . ltrim( $fsPath, '/' );
+		return null;
+	}
+
+	/**
+	 * Remove absolute root paths from a message that comes from WordPress or PHP before it's
+	 * sent to the client (e.g. `/var/www/html/wp-content/x` → `/wp-content/x`).
+	 */
+	private function scrubPaths( string $message ): string
+	{
+		$roots = array_unique( [ $this->basePath, $this->realBasePath ] );
+
+		foreach ( $roots as $root ) {
+			$message = str_ireplace( [ $root, str_replace( '/', '\\', $root ) ], '', $message );
+		}
+
+		return $message;
 	}
 
 	/**
@@ -1635,7 +1656,13 @@ final class FileSystemService
 	 */
 	private function pathToUrl( string $path ): ?string
 	{
-		$url = site_url( $this->fsPathToWpPath( $path ) );
+		$wp_path = $this->fsPathToWpPath( $path );
+
+		if ( $wp_path === null ) {
+			return null;
+		}
+
+		$url = site_url( $wp_path );
 
 		// Remove trailing slash if it's not root.
 		return untrailingslashit( $url );

@@ -7,7 +7,7 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 readonly class ExtractResultData
 {
 	/**
-	 * @param string $dir Directory path of the extracted files.
+	 * @param string $dir WP-relative path (e.g. `/wp-content/out`) of the directory the files were extracted to.
 	 * @param FsItemData[] $items List of top-level extracted items.
 	 */
 	public function __construct(

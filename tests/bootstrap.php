@@ -17,6 +17,7 @@ require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/stubs/wp-functions.php';
 require_once __DIR__ . '/stubs/class-wp-error.php';
 require_once __DIR__ . '/stubs/class-wp-filesystem.php';
+require_once __DIR__ . '/stubs/class-wp-rest.php';
 
 /*
  * Per-run sandbox. `realpath()` resolves symlinks and, on Windows, 8.3 short names

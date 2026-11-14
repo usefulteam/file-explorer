@@ -36,9 +36,12 @@ final class FileSystemController extends BaseController
 {
 	private FileSystemService $fsService;
 
-	public function __construct()
+	/**
+	 * @param FileSystemService|null $fsService Optional. Default null (creates one on the global `$wp_filesystem`).
+	 */
+	public function __construct( ?FileSystemService $fsService = null )
 	{
-		$this->fsService = new FileSystemService();
+		$this->fsService = $fsService ?? new FileSystemService();
 	}
 
 	/**
@@ -74,9 +77,9 @@ final class FileSystemController extends BaseController
 			recursive: $recursive,
 		);
 
-		// Absolute path of the listed directory, used to build `wppath`. Task 10 switches this to WP-relative.
+		// WP-relative path of the listed directory, used to build `wppath` (never an absolute path).
 		$listed_dir = $result instanceof WP_Error ? null : $this->fsService->resolve( $path );
-		$listed_dir = is_string( $listed_dir ) ? $listed_dir : null;
+		$listed_dir = is_string( $listed_dir ) ? $this->fsService->fsPathToWpPath( $listed_dir ) : null;
 
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
@@ -231,7 +234,7 @@ final class FileSystemController extends BaseController
 				data: $result instanceof WP_Error
 					? null
 					// Prevent exposing full path of the uploaded file.
-					: FsItemData::fromWpUploadResultData( $result ),
+					: FsItemData::fromWpUploadResultData( $result, $this->fsService ),
 			),
 			$status,
 		);
@@ -284,7 +287,7 @@ final class FileSystemController extends BaseController
 
 		return new WP_REST_Response(
 			// Prevent exposing full path of the uploaded files.
-			UploadMultipleResponse::fromWpUploadMultipleResponse( $wp_multiple_upload_response ),
+			UploadMultipleResponse::fromWpUploadMultipleResponse( $wp_multiple_upload_response, $this->fsService ),
 			$status,
 		);
 	}
@@ -317,7 +320,7 @@ final class FileSystemController extends BaseController
 				success: ! ( $result instanceof WP_Error ),
 				message: $result instanceof WP_Error ? $result->get_error_message() : 'Files archived successfully.',
 				// Prevent exposing full path of the archive.
-				data: $result instanceof WP_Error ? null : FsItemData::fromArchiveResultData( $result ),
+				data: $result instanceof WP_Error ? null : FsItemData::fromArchiveResultData( $result, $this->fsService ),
 			),
 			$status,
 		);

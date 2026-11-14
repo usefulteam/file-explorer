@@ -24,7 +24,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
   - `vendor/`: Composer dependencies (untracked since task 02; run `composer install`). **Never edit this by hand.**
 - **Conventions:** follow the existing style. That means `declare( strict_types=1 );`, tabs, WordPress-style spaces inside parentheses, named arguments, `final readonly` DTOs, and services returning `Result|WP_Error` with `data: ['status' => <http code>]`.
 - **Environment:** PHP 8.4 CLI and Composer are installed locally. WordPress is **not**, so WP functions can only be exercised through the test harness from task 02 (Brain Monkey or stubs) or a real WP site provided by the user.
-- **Tests:** a PHPUnit + Brain Monkey harness exists (task 02). Run `composer test`. Put tests in `tests/Unit/`, extend `Usefulteam\FileExplorer\Tests\Unit\TestCase` (gives an empty `ABSPATH` temp dir per test plus `makeTree()`), mock `current_user_can` etc. with `Brain\Monkey\Functions\when()`, and construct the service as `new FileSystemService( $GLOBALS['wp_filesystem'] )` and pass it WP-relative paths (`'/wp-content'`), not `ABSPATH`-based ones. WP stubs live in `tests/stubs/`.
+- **Tests:** a PHPUnit + Brain Monkey harness exists (task 02). Run `composer test`. Put tests in `tests/Unit/`, extend `Usefulteam\FileExplorer\Tests\Unit\TestCase` (gives an empty `ABSPATH` temp dir per test plus `makeTree()`), mock `current_user_can` etc. with `Brain\Monkey\Functions\when()`, and construct the service as `new FileSystemService( $GLOBALS['wp_filesystem'] )` and pass it WP-relative paths (`'/wp-content'`), not `ABSPATH`-based ones. WP stubs live in `tests/stubs/`. Endpoint tests drive `new FileSystemController( $service )` with the simplified `WP_REST_Request` stub (`new WP_REST_Request( 'POST', '/route', $params )`; see `tests/Unit/ResponsePathLeakTest.php`) and **must** call `$this->assertNoAbsolutePath( $response )` (task 10) on every response, errors included.
 - **Dependencies:** `vendor/` is **not** committed (it's in `.gitignore`). Run `composer install` after cloning. On Windows, Composer's `.bat` wrapper eats `^` in PowerShell, so write constraints as `~X.Y` on the command line (or edit `composer.json` directly).
 - **Security stance:** this plugin gives write access to the whole WP install. Treat every path, file name and archive entry from a client as hostile, even when it comes from an administrator.
 
@@ -41,7 +41,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | todo |
 | 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | todo |
 | 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | done |
-| 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | todo |
+| 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | done |
 | 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | todo |
 | 12 | [Fix single and multiple upload](12-uploads.md) | P1 bug | 04, 10 | todo |
 | 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | todo |

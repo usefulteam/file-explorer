@@ -123,6 +123,8 @@ final class ExtractArchiveTest extends TestCase
 		$result = $this->service->extractArchive( '/wp-content/z.zip', '/wp-content/out' );
 
 		$this->assertInstanceOf( ExtractResultData::class, $result );
+		$this->assertNoAbsolutePath( $result );
+		$this->assertSame( '/wp-content/out', $result->dir );
 		$this->assertSame( 'deep', file_get_contents( ABSPATH . 'wp-content/out/a/b/c.txt' ) );
 		$this->assertCount( 1, $result->items );
 		$this->assertSame( 'a', $result->items[0]->name );
@@ -148,6 +150,7 @@ final class ExtractArchiveTest extends TestCase
 		$result = $this->service->extractArchive( '/wp-content/z.zip', '/wp-content/out' );
 
 		$this->assertInstanceOf( ExtractResultData::class, $result );
+		$this->assertNoAbsolutePath( $result );
 
 		$items = [];
 		foreach ( $result->items as $item ) {
@@ -391,6 +394,7 @@ final class ExtractArchiveTest extends TestCase
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( $code, $result->get_error_code(), (string) $result->get_error_message() );
 		$this->assertSame( $status, $result->get_error_data()['status'] );
+		$this->assertNoAbsolutePath( $result );
 	}
 
 	private function symlinkOrSkip( string $target, string $link ): void

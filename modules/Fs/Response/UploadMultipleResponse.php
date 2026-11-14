@@ -6,6 +6,7 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpUploadResultData;
+use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
 
 final readonly class UploadMultipleResponse
@@ -22,7 +23,11 @@ final readonly class UploadMultipleResponse
 	) {
 	}
 
-	public static function fromWpUploadMultipleResponse( WpUploadMultipleResponse $response ): self
+	/**
+	 * @param WpUploadMultipleResponse $response  The raw upload results (with absolute paths).
+	 * @param FileSystemService|null   $fsService Optional. Service used to make paths WP-relative. Default null.
+	 */
+	public static function fromWpUploadMultipleResponse( WpUploadMultipleResponse $response, ?FileSystemService $fsService = null ): self
 	{
 		/** @var array<FsItemData|WP_Error> $data */
 		$data = [];
@@ -35,7 +40,7 @@ final readonly class UploadMultipleResponse
 				}
 
 				if ( $item instanceof WpUploadResultData ) {
-					$data[] = FsItemData::fromWpUploadResultData( $item );
+					$data[] = FsItemData::fromWpUploadResultData( $item, $fsService );
 					continue;
 				}
 			}

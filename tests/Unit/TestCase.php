@@ -52,6 +52,26 @@ abstract class TestCase extends PhpUnitTestCase
 		}
 	}
 
+	/**
+	 * Assert that a response (DTO, WP_REST_Response, WP_Error, array...) doesn't contain the
+	 * absolute path of the WordPress root, in any form. Use it in every endpoint test.
+	 */
+	protected function assertNoAbsolutePath( mixed $response ): void
+	{
+		if ( $response instanceof \WP_REST_Response ) {
+			$response = $response->get_data();
+		}
+
+		$json = (string) json_encode( $response, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR );
+		$root = rtrim( wp_normalize_path( ABSPATH ), '/' );
+
+		$this->assertNotSame( '', $json );
+
+		foreach ( [ $root, str_replace( '/', '\\\\', $root ), str_replace( '/', '\\', $root ) ] as $needle ) {
+			$this->assertStringNotContainsStringIgnoringCase( $needle, $json, 'Response leaks the absolute root path.' );
+		}
+	}
+
 	private function emptyAbspath(): void
 	{
 		$wpfs = new WP_Filesystem_Direct();

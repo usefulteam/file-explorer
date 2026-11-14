@@ -22,8 +22,8 @@ readonly class WpUploadResultData
 	{
 		return new self(
 			file: isset( $data['file'] ) && is_string( $data['file'] ) ? $data['file'] : '',
-			url: isset( $data['url'] ) && is_string( $data['file'] ) ? $data['file'] : '',
-			type: isset( $data['type'] ) && is_string( $data['file'] ) ? $data['file'] : '',
+			url: isset( $data['url'] ) && is_string( $data['url'] ) ? $data['url'] : '',
+			type: isset( $data['type'] ) && is_string( $data['type'] ) ? $data['type'] : '',
 		);
 	}
 }
