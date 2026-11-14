@@ -55,4 +55,4 @@
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) `upload()` and `uploadMultiple()` now take a **WP-relative** `$destination` (null = default upload dir; the controller maps `''` to null), resolve it, and store the resolved absolute path in `$this->uploadDir`. `pathToUrl()` now goes through `fsPathToWpPath()` (prefix-only strip) instead of `str_replace()`.

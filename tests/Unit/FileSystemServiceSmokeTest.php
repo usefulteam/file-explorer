@@ -42,7 +42,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 	public function testListReturnsEntriesOfRootDirectory(): void
 	{
-		$result = $this->service->list( ABSPATH );
+		$result = $this->service->list( '/' );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
 		$this->assertContainsOnlyInstancesOf( WpDirListItemData::class, $result );
@@ -62,7 +62,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 	public function testListCanExcludeHiddenEntries(): void
 	{
-		$result = $this->service->list( ABSPATH, includeHidden: false );
+		$result = $this->service->list( '/', includeHidden: false );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
 
@@ -74,7 +74,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 	public function testListRecursesIntoSubdirectories(): void
 	{
-		$result = $this->service->list( ABSPATH . 'wp-content', recursive: true );
+		$result = $this->service->list( '/wp-content', recursive: true );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
 		$this->assertCount( 1, $result );
@@ -91,7 +91,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 	{
 		Functions\when( 'current_user_can' )->justReturn( false );
 
-		$result = $this->service->list( ABSPATH );
+		$result = $this->service->list( '/' );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( 'capability_not_allowed', $result->get_error_code() );
@@ -100,7 +100,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 	public function testListRejectsFile(): void
 	{
-		$result = $this->service->list( ABSPATH . 'index.php' );
+		$result = $this->service->list( '/index.php' );
 
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( 'not_a_directory', $result->get_error_code() );

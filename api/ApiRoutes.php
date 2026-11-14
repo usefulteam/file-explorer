@@ -197,6 +197,10 @@ final readonly class ApiRoutes
 	/**
 	 * Schema for a WP-root-relative path argument.
 	 *
+	 * Paths are validated, never rewritten: the raw value reaches the service, whose resolver
+	 * is the sandbox check. Running `sanitize_text_field()` here would mangle legitimate names
+	 * such as `100% done.txt` or `a  b.txt`.
+	 *
 	 * @param string $description Argument description.
 	 * @param bool   $required    Whether the argument is required. Optional paths also accept null or ''.
 	 */
@@ -206,11 +210,27 @@ final readonly class ApiRoutes
 			'description'       => $description,
 			'type'              => 'string',
 			'required'          => $required,
-			'sanitize_callback' => 'sanitize_text_field',
-			'validate_callback' => $required
-				? fn ( $param ) => is_string( $param ) && trim( $param ) !== ''
-				: fn ( $param ) => $param === null || $param === '' || ( is_string( $param ) && trim( $param ) !== '' ),
+			// Keep the raw value (WP would otherwise fall back to its schema-based sanitizer).
+			'sanitize_callback' => static fn ( $param ) => $param,
+			'validate_callback' => static fn ( $param ) => self::isValidPathParam( $param, $required ),
 		];
+	}
+
+	/**
+	 * Whether a request param is acceptable as a path: a string without NUL or control characters.
+	 *
+	 * @param mixed $param    The raw param value.
+	 * @param bool  $required Whether the param is required. If not, null and '' are accepted too.
+	 */
+	public static function isValidPathParam( mixed $param, bool $required = true ): bool
+	{
+		if ( ! $required && ( $param === null || $param === '' ) ) {
+			return true;
+		}
+
+		return is_string( $param )
+			&& $param !== ''
+			&& preg_match( '/[\x00-\x1F\x7F]/', $param ) !== 1;
 	}
 
 	/**

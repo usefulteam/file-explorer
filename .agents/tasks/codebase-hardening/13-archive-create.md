@@ -38,4 +38,4 @@ Fix all of the above. Keep the walk going through the `WP_Filesystem` `dirlist` 
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) Item 4 (order of checks) is done: `archive()` now resolves the destination and **every** path before `file_exists( $destination )`. Behaviour change: a non-string, empty or out-of-sandbox entry in `paths` now fails the whole request (400 / 403) instead of being skipped silently. Paths that don't exist are still skipped.

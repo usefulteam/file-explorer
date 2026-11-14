@@ -48,4 +48,4 @@ Even with a correct sandbox (task 04), the sandbox is **all of ABSPATH**, which 
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) Match deny-lists against the path returned by `FileSystemService::resolve()` (absolute, normalized, `..` already resolved), or against `fsPathToWpPath()` of it, never the raw client string. Windows aliases that `resolve()` does **not** normalise: case (`WP-CONFIG.PHP`), trailing dots/spaces (`wp-config.php.`, `wp-config.php `), alternate data streams (`wp-config.php::$DATA`, any `:` in a segment) and 8.3 short names (`WP-CON~1.PHP`). On Windows, compare case-insensitively and consider rejecting segments with `:` or a trailing `.`/space outright.

@@ -68,4 +68,5 @@ Pick one approach and explain the choice in your summary.
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) Resolver API: `FileSystemService::resolve( string $wpPath ): string|WP_Error` takes a **WP-relative** path and returns an absolute path built on `$basePath` (no trailing slash). To resolve an entry, use `$this->resolve( $this->fsPathToWpPath( $destination ) . '/' . $entry )`. Note that `resolve()` only rejects `..` that climbs above the **root**: `dest/../x` is still accepted, so the per-entry "contained in `$destination`" check must be added with the private `isInside( $path, $root )` helper (boundary-aware, case-insensitive on Windows). `resolve()` already rejects NUL/control chars and segments that URL-decode to `/`, `\`, `.` or `..`. The symlink check runs per call (`realpath()` of the longest existing ancestor), so resolve each entry right before writing it.
+- (Batch 3, task 04) `extractArchive()` now resolves `$zipPath` and `$destination` first; the per-entry code is unchanged.

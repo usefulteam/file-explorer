@@ -46,4 +46,4 @@
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) All four methods now run validate (`=== ''`) → authorise → `resolve()` → exists → act, so item 5 is done apart from the unreturned `new WP_Error` in `copy()`/`move()`. `delete( '/' )` still resolves to the root and is not refused yet (item 6). `rename()` already refuses the root (403 `unsafe_path`), because `dirname()` of the root is outside the sandbox.

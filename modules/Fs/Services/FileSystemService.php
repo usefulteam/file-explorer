@@ -14,6 +14,13 @@ use WP_Error;
 use WP_Filesystem_Base;
 use ZipArchive;
 
+/**
+ * Filesystem operations sandboxed to the WordPress root (`ABSPATH` by default).
+ *
+ * Every public method takes **WP-relative** paths (e.g. `/wp-content/uploads/a.txt`; the leading
+ * slash is optional and `''` or `/` means the root) and turns them into absolute paths with
+ * `resolve()`, which is the only place the sandbox is enforced. See `resolve()` for the rules.
+ */
 final class FileSystemService
 {
 	private readonly WP_Filesystem_Base $wpfs;
@@ -21,11 +28,21 @@ final class FileSystemService
 	/**
 	 * Normalized base path of the WordPress installation but without the trailing slash.
 	 *
+	 * Resolved paths are built on this string, so they keep the same form as `ABSPATH`.
+	 *
 	 * @var string
 	 */
 	private readonly string $basePath;
 
-	private readonly string $allowedPath;
+	/**
+	 * Canonical (`realpath()`ed, normalized, no trailing slash) form of `$basePath`.
+	 *
+	 * Used for the symlink check, which compares `realpath()` results: if `ABSPATH` itself
+	 * contains a symlink or (on Windows) an 8.3 short name, only a canonical root matches.
+	 *
+	 * @var string
+	 */
+	private readonly string $realBasePath;
 
 	/** @var array<string, string> */
 	private readonly array $allowedCapabilities;
@@ -57,17 +74,12 @@ final class FileSystemService
 
 		$this->wpfs = $wpfs;
 
-		/**
-		 * We don't need to call realpath here because:
-		 * - ABSPATH is already an absolute path defined by WordPress.
-		 * - We are not resolving symbolic links or normalizing filesystem-level canonical paths.
-		 * - wp_normalize_path() is sufficient to standardize directory separators across platforms.
-		 * - realpath() requires the path to exist and can return false if it doesn't, causing unnecessary errors.
-		 */
 		$this->basePath = rtrim( wp_normalize_path( $basePath ?? ABSPATH ), '/' );
 
-		// For now, $this->basePath is the allowed path (not changeable for now).
-		$this->allowedPath = $this->basePath;
+		$real_base_path     = realpath( $this->basePath );
+		$this->realBasePath = $real_base_path === false
+			? $this->basePath
+			: rtrim( wp_normalize_path( $real_base_path ), '/' );
 
 		// Only users with 'manage_options' can access the file manager for now.
 		$this->allowedCapabilities = [
@@ -78,7 +90,8 @@ final class FileSystemService
 	/**
 	 * List files and directories in given path.
 	 *
-	 * @param string $path          Absolute path of the directory to list its children.
+	 * @param string $path          Optional. WP-relative path of the directory to list its children.
+	 *                              Default '/' (the root). `''` also means the root.
 	 * @param bool   $includeHidden Optional. Whether to include details of hidden ("." prefixed) files.
 	 *                              Default true.
 	 * @param bool   $recursive     Optional. Whether to recursively include file details in nested directories.
@@ -87,21 +100,11 @@ final class FileSystemService
 	 * @return WpDirListItemData[]|WP_Error List of files and directories, or WP_Error on failure.
 	 */
 	public function list(
-		string $path,
+		string $path = '/',
 		bool $includeHidden = true,
 		bool $recursive = false
 	): array|WP_Error
 	{
-		if ( empty( $path ) ) {
-			return new WP_Error(
-				code: 'path_required',
-				message: 'Path not provided.',
-				data: ['status' => 400]
-			);
-		}
-
-		$path = wp_normalize_path( $path );
-	
 		if ( ! $this->capabilityAllowed( 'list_dir' ) ) {
 			return new WP_Error(
 				code: 'capability_not_allowed',
@@ -110,12 +113,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $path ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$path = $this->resolve( $path );
+
+		if ( $path instanceof WP_Error ) {
+			return $path;
 		}
 
 		if ( ! $this->wpfs->is_dir( $path ) ) {
@@ -146,14 +147,14 @@ final class FileSystemService
 	/**
 	 * Rename a file or directory.
 	 *
-	 * @param string $source   Absolute path of the source (file/directory).
-	 * @param string $new_name The new name for the source.
+	 * @param string $source   WP-relative path of the source (file/directory).
+	 * @param string $new_name The new name for the source (a single path segment).
 	 *
 	 * @return FsItemData|WP_Error Data of the renamed item.
 	 */
 	public function rename( string $source, string $new_name ): FsItemData|WP_Error
 	{
-		if ( empty( $source ) ) {
+		if ( $source === '' ) {
 			return new WP_Error(
 				code: 'source_path_required',
 				message: 'Source path not provided',
@@ -161,17 +162,15 @@ final class FileSystemService
 			);
 		}
 
-		$source = wp_normalize_path( $source );
+		$new_name = $new_name === '' ? '' : sanitize_file_name( $new_name );
 
-		if ( empty( $new_name ) ) {
+		if ( $new_name === '' ) {
 			return new WP_Error(
 				code: 'new_name_required',
 				message: 'New name not provided',
 				data: ['status' => 400]
 			);
 		}
-
-		$new_name = sanitize_file_name( $new_name );
 
 		if ( ! $this->capabilityAllowed( 'rename_file' ) ) {
 			return new WP_Error(
@@ -181,23 +180,24 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $source ) ) {
+		$source = $this->resolve( $source );
+
+		if ( $source instanceof WP_Error ) {
+			return $source;
+		}
+
+		if ( $source === $this->basePath ) {
 			return new WP_Error(
 				code: 'unsafe_path',
-				message: 'Source path is not within the allowed directory.',
+				message: 'The root directory cannot be renamed.',
 				data: ['status' => 403]
 			);
 		}
 
-		$destination = dirname( $source ) . "/$new_name";
-		$destination = wp_normalize_path( $destination );
+		$destination = $this->resolve( $this->fsPathToWpPath( dirname( $source ) ) . "/$new_name" );
 
-		if ( ! $this->pathAllowed( $destination ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Destination path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
 		}
 
 		if ( ! $this->wpfs->exists( $source ) ) {
@@ -247,21 +247,19 @@ final class FileSystemService
 	/**
 	 * Delete a file or directory.
 	 *
-	 * @param string $path Absolute path of the item (file/directory) to delete.
+	 * @param string $path WP-relative path of the item (file/directory) to delete.
 	 *
 	 * @return true|WP_Error
 	 */
 	public function delete( string $path ): true|WP_Error
 	{
-		if ( empty( $path ) ) {
+		if ( $path === '' ) {
 			return new WP_Error(
 				code: 'path_required',
 				message: 'No path provided',
 				data: ['status' => 400]
 			);
 		}
-
-		$path = wp_normalize_path( $path );
 
 		if ( ! $this->capabilityAllowed( 'delete_file' ) ) {
 			return new WP_Error(
@@ -271,12 +269,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $path ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$path = $this->resolve( $path );
+
+		if ( $path instanceof WP_Error ) {
+			return $path;
 		}
 
 		if ( ! $this->wpfs->exists( $path ) ) {
@@ -303,8 +299,8 @@ final class FileSystemService
 	/**
 	 * Copy a file or directory.
 	 *
-	 * @param string          $source      Absolute path of the source (file/directory).
-	 * @param string          $destination Absolute path of the copied item. 
+	 * @param string          $source      WP-relative path of the source (file/directory).
+	 * @param string          $destination WP-relative path of the copied item.
 	 * @param bool            $overwrite   Optional. Whether to overwrite the destination if it exists.
 	 *                                     Default false.
 	 * @param int|string|null $mode        Optional. Octal permission mode.
@@ -320,7 +316,7 @@ final class FileSystemService
 		int|string|null $mode = null,
 	): FsItemData|WP_Error
 	{
-		if ( empty( $source ) ) {
+		if ( $source === '' ) {
 			return new WP_Error(
 				code: 'source_required',
 				message: 'No source provided.',
@@ -328,17 +324,13 @@ final class FileSystemService
 			);
 		}
 
-		$source = wp_normalize_path( $source );
-
-		if ( empty( $destination ) ) {
+		if ( $destination === '' ) {
 			return new WP_Error(
 				code: 'destination_required',
 				message: 'No destination provided.',
 				data: ['status' => 400]
 			);
 		}
-
-		$destination = wp_normalize_path( $destination );
 
 		if ( ! $this->capabilityAllowed( 'copy_file' ) ) {
 			return new WP_Error(
@@ -348,20 +340,16 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $source ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Source path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$source = $this->resolve( $source );
+
+		if ( $source instanceof WP_Error ) {
+			return $source;
 		}
 
-		if ( ! $this->pathAllowed( $destination ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Destination path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$destination = $this->resolve( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
 		}
 
 		if ( ! $this->wpfs->exists( $source ) ) {
@@ -409,12 +397,38 @@ final class FileSystemService
 		);
 	}
 
+	/**
+	 * Move a file or directory.
+	 *
+	 * @param string $source      WP-relative path of the source (file/directory).
+	 * @param string $destination WP-relative path (including the new name) of the moved item.
+	 * @param bool   $overwrite   Optional. Whether to overwrite the destination if it exists.
+	 *                            Default false.
+	 *
+	 * @return FsItemData|WP_Error Data of the moved item, or WP_Error on failure.
+	 */
 	public function move(
 		string $source,
 		string $destination,
 		bool $overwrite = false
 	): FsItemData|WP_Error
 	{
+		if ( $source === '' ) {
+			return new WP_Error(
+				code: 'invalid_source',
+				message: 'No source provided.',
+				data: ['status' => 400]
+			);
+		}
+
+		if ( $destination === '' ) {
+			return new WP_Error(
+				code: 'invalid_destination',
+				message: 'No destination provided.',
+				data: ['status' => 400]
+			);
+		}
+
 		if ( ! $this->capabilityAllowed( 'move_file' ) ) {
 			return new WP_Error(
 				code: 'capability_not_allowed',
@@ -423,36 +437,16 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $source ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Source path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$source = $this->resolve( $source );
+
+		if ( $source instanceof WP_Error ) {
+			return $source;
 		}
 
-		if ( ! $this->pathAllowed( $destination ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Destination path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
-		}
+		$destination = $this->resolve( $destination );
 
-		if ( empty( $source ) ) {
-			return new WP_Error(
-				code: 'invalid_source',
-				message: 'No source provided.',
-				data: ['status' => 400]
-			);
-		}
-
-		if ( empty( $destination ) ) {
-			return new WP_Error(
-				code: 'invalid_destination',
-				message: 'No destination provided.',
-				data: ['status' => 400]
-			);
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
 		}
 
 		if ( ! $this->wpfs->exists( $source ) ) {
@@ -504,7 +498,8 @@ final class FileSystemService
 	 *     size: int,
 	 *     error: int
 	 * }|null $file The file to upload.
-	 * @param string|null $destination The destination directory.
+	 * @param string|null $destination WP-relative path of the destination directory,
+	 *                                 or null to use the default WordPress upload directory.
 	 *
 	 * @return WpUploadResultData|WP_Error
 	 */
@@ -528,13 +523,11 @@ final class FileSystemService
 
 		$use_custom_upload_dir = false;
 
-		if ( !is_null( $destination ) ) {
-			if ( ! $this->pathAllowed( $destination ) ) {
-				return new WP_Error(
-					code: 'unsafe_path',
-					message: 'Destination path is not within the allowed directory.',
-					data: ['status' => 403]
-				);
+		if ( $destination !== null ) {
+			$destination = $this->resolve( $destination );
+
+			if ( $destination instanceof WP_Error ) {
+				return $destination;
 			}
 
 			$use_custom_upload_dir = true;
@@ -564,14 +557,14 @@ final class FileSystemService
 
 		$overrides = ['test_form' => false];
 
-		/** 
+		/**
 		 * @var array{
 		 *     file: string,
 		 *     url: string,
 		 *     type: string
 		 * }|array{
 		 *     error: string
-		 * } $result 
+		 * } $result
 		 */
 		$result = wp_handle_upload( $file, $overrides );
 
@@ -609,7 +602,7 @@ final class FileSystemService
 	 */
 	public function customUploadDir( array $uploads ): array
 	{
-		if ( empty( $this->uploadDir ) ) {
+		if ( $this->uploadDir === null || $this->uploadDir === '' ) {
 			return $uploads;
 		}
 
@@ -618,7 +611,7 @@ final class FileSystemService
 		if ( ! $upload_dir_url ) {
 			return $uploads;
 		}
-		
+
 		return [
 			'path'    => $this->uploadDir,
 			'url'     => $upload_dir_url,
@@ -639,7 +632,8 @@ final class FileSystemService
 	 *     size: int,
 	 *     error: int
 	 * }[] $files
-	 * @param string|null $destination The destination directory.
+	 * @param string|null $destination WP-relative path of the destination directory,
+	 *                                 or null to use the default WordPress upload directory.
 	 *
 	 * @return array<WpUploadResultData|WP_Error>|WP_Error
 	 */
@@ -663,13 +657,11 @@ final class FileSystemService
 
 		$use_custom_upload_dir = false;
 
-		if ( !is_null( $destination ) ) {
-			if ( ! $this->pathAllowed( $destination ) ) {
-				return new WP_Error(
-					code: 'unsafe_path',
-					message: 'Destination path is not within the allowed directory.',
-					data: ['status' => 403]
-				);
+		if ( $destination !== null ) {
+			$destination = $this->resolve( $destination );
+
+			if ( $destination instanceof WP_Error ) {
+				return $destination;
 			}
 
 			$use_custom_upload_dir = true;
@@ -700,14 +692,14 @@ final class FileSystemService
 				'size'     => $files['size'][$i],
 			];
 
-			/** 
+			/**
 			 * @var array{
 			 *     file: string,
 			 *     url: string,
 			 *     type: string
 			 * }|array{
 			 *     error: string
-			 * } $result 
+			 * } $result
 			 */
 			$result = wp_handle_upload( $single_file, $overrides );
 
@@ -731,8 +723,10 @@ final class FileSystemService
 	/**
 	 * Create a zip archive from a list of paths.
 	 *
-	 * @param string[] $paths List of file and directory paths to archive.
-	 * @param string   $destination Path to the destination zip file.
+	 * Fails as a whole (nothing is written) if any path is not a string or falls outside the sandbox.
+	 *
+	 * @param string[] $paths       List of WP-relative file and directory paths to archive.
+	 * @param string   $destination WP-relative path of the destination zip file.
 	 *
 	 * @return ArchiveResultData|WP_Error
 	 */
@@ -754,7 +748,7 @@ final class FileSystemService
 			);
 		}
 
-		if ( empty( $destination ) ) {
+		if ( $destination === '' ) {
 			return new WP_Error(
 				code: 'invalid_destination',
 				message: 'No destination provided.',
@@ -762,19 +756,38 @@ final class FileSystemService
 			);
 		}
 
+		$destination = $this->resolve( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
+		}
+
+		/** @var string[] $resolved_paths */
+		$resolved_paths = [];
+
+		foreach ( $paths as $path ) {
+			if ( ! is_string( $path ) || $path === '' ) {
+				return new WP_Error(
+					code: 'invalid_paths',
+					message: 'Every path to archive must be a non-empty string.',
+					data: ['status' => 400]
+				);
+			}
+
+			$resolved_path = $this->resolve( $path );
+
+			if ( $resolved_path instanceof WP_Error ) {
+				return $resolved_path;
+			}
+
+			$resolved_paths[] = $resolved_path;
+		}
+
 		if ( file_exists( $destination ) ) {
 			return new WP_Error(
 				code: 'archive_exists',
 				message: 'Archive already exists.',
 				data: ['status' => 409]
-			);
-		}
-
-		if ( ! $this->pathAllowed( $destination ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Destination path is not within the allowed directory.',
-				data: ['status' => 403]
 			);
 		}
 
@@ -788,16 +801,8 @@ final class FileSystemService
 			);
 		}
 
-		foreach ( $paths as $path ) {
-			if ( empty( $path ) || !is_string( $path ) ) {
-				continue;
-			}
-
+		foreach ( $resolved_paths as $path ) {
 			if ( ! $this->wpfs->exists( $path ) ) {
-				continue;
-			}
-
-			if ( ! $this->pathAllowed( $path ) ) {
 				continue;
 			}
 
@@ -848,14 +853,14 @@ final class FileSystemService
 	/**
 	 * Extract a zip archive to a directory.
 	 *
-	 * @param string $zipPath Path to the zip file.
-	 * @param string $destination Path to the destination directory.
+	 * @param string $zipPath     WP-relative path of the zip file.
+	 * @param string $destination WP-relative path of the destination directory.
 	 *
 	 * @return ExtractResultData|WP_Error
 	 */
 	public function extractArchive( string $zipPath, string $destination ): ExtractResultData|WP_Error
 	{
-		if ( empty( $zipPath ) ) {
+		if ( $zipPath === '' ) {
 			return new WP_Error(
 				code: 'zip_path_required',
 				message: 'No ZIP file provided.',
@@ -863,17 +868,13 @@ final class FileSystemService
 			);
 		}
 
-		$zipPath = wp_normalize_path( $zipPath );
-
-		if ( empty( $destination ) ) {
+		if ( $destination === '' ) {
 			return new WP_Error(
 				code: 'destination_required',
 				message: 'No destination provided.',
 				data: ['status' => 400]
 			);
 		}
-
-		$destination = wp_normalize_path( $destination );
 
 		if ( ! $this->capabilityAllowed( 'extract_archive' ) ) {
 			return new WP_Error(
@@ -883,20 +884,16 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $zipPath ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Zip path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$zipPath = $this->resolve( $zipPath );
+
+		if ( $zipPath instanceof WP_Error ) {
+			return $zipPath;
 		}
 
-		if ( ! $this->pathAllowed( $destination ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Destination path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$destination = $this->resolve( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
 		}
 
 		if ( ! $this->wpfs->exists( $zipPath ) || ! $this->wpfs->is_file( $zipPath ) ) {
@@ -991,7 +988,7 @@ final class FileSystemService
 	/**
 	 * Change the permissions of a file or directory.
 	 *
-	 * @param string $path Path to the file or directory.
+	 * @param string $path WP-relative path of the file or directory.
 	 * @param int|string $mode Octal permission mode. Accepts mode like 0755, 755, '0755', '755'(will be converted to octal).
 	 * @param bool $recursive Whether to apply to subdirectories and files.
 	 *
@@ -1007,7 +1004,7 @@ final class FileSystemService
 			);
 		}
 
-		if ( empty( $path ) ) {
+		if ( $path === '' ) {
 			return new WP_Error(
 				code: 'invalid_path',
 				message: 'No path provided.',
@@ -1015,12 +1012,10 @@ final class FileSystemService
 			);
 		}
 
-		if ( ! $this->pathAllowed( $path ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
+		$path = $this->resolve( $path );
+
+		if ( $path instanceof WP_Error ) {
+			return $path;
 		}
 
 		if ( ! $this->wpfs->exists( $path ) ) {
@@ -1073,104 +1068,212 @@ final class FileSystemService
 	}
 
 	/**
-	 * Resolves a semi-absolute path (relative to ABSPATH) to an absolute filesystem path.
+	 * Resolve a client-supplied WP-relative path to a canonical absolute path inside the sandbox.
 	 *
-	 * Ensures the resolved path is within the WordPress root directory for security.
+	 * This is the only sandbox check; every public method runs its paths through it.
 	 *
-	 * @param string $wppath Path relative to the WordPress installation root.
+	 * Rules:
+	 * - The path is validated, never rewritten: names such as `100% done.txt` or `a  b.txt` stay as sent.
+	 * - NUL bytes and other control characters are rejected (400).
+	 * - Backslashes count as separators (`wp_normalize_path()`). A leading slash is optional;
+	 *   empty, `/` and `.` segments are ignored, so `''` and `/` both mean the root.
+	 * - `..` is resolved lexically. A `..` that would climb above the root is rejected (403)
+	 *   instead of being clamped, so traversal attempts stay visible.
+	 * - A segment that URL-decodes to a separator, `.`, `..` or a control character
+	 *   (e.g. `..%2F..`) is rejected (400), in case anything downstream decodes it.
+	 * - Symlinks: the longest existing ancestor of the result (the result itself if it exists,
+	 *   including a dangling symlink) is `realpath()`ed and must lie inside the canonical root,
+	 *   so existing items and new children of a symlink that points outside are treated the same
+	 *   way: rejected (403). Hosts whose e.g. `wp-content/uploads` is a symlink can opt in with
+	 *   the `file_explorer_allow_symlink_escape` filter.
 	 *
-	 * @return string|WP_Error The resolved absolute path or WP_Error on failure.
+	 * @param string $wpPath Path relative to the sandbox root, e.g. `/wp-content/uploads/a.txt`.
+	 *
+	 * @return string|WP_Error Absolute normalized path (built on the root as given, i.e. `ABSPATH`)
+	 *                         without trailing slash, or WP_Error (400 invalid, 403 outside).
 	 */
-	public function wpPathToFsPath( string $wppath ): string|WP_Error
+	public function resolve( string $wpPath ): string|WP_Error
 	{
-		$normalized_wppath = $this->ensureHasLeadingSlash( $wppath );
-
-		$full_path = $this->basePath . $normalized_wppath;
-
-		// Resolve realpath and re-normalize
-		$realpath = realpath( $full_path );
-
-		// Invalid path: file or directory does not exist.
-		if ( $realpath === false ) {
+		if ( $this->hasControlChars( $wpPath ) ) {
 			return new WP_Error(
 				code: 'invalid_path',
-				message: 'File or directory does not exist.',
-				data: ['status' => 404],
+				message: 'Path contains NUL or control characters.',
+				data: ['status' => 400]
 			);
 		}
 
-		$realpath = wp_normalize_path( $realpath );
+		/** @var string[] $segments */
+		$segments = [];
 
-		if ( ! str_starts_with( $realpath, $this->basePath ) ) {
+		foreach ( explode( '/', wp_normalize_path( $wpPath ) ) as $segment ) {
+			if ( $segment === '' || $segment === '.' ) {
+				continue;
+			}
+
+			if ( $segment === '..' ) {
+				if ( $segments === [] ) {
+					return new WP_Error(
+						code: 'unsafe_path',
+						message: 'Path is not within the allowed directory.',
+						data: ['status' => 403]
+					);
+				}
+
+				array_pop( $segments );
+				continue;
+			}
+
+			if ( $this->isEncodedTraversal( $segment ) ) {
+				return new WP_Error(
+					code: 'invalid_path',
+					message: 'Path contains an encoded separator or traversal sequence.',
+					data: ['status' => 400]
+				);
+			}
+
+			$segments[] = $segment;
+		}
+
+		$path = $segments === []
+			? $this->basePath
+			: $this->basePath . '/' . implode( '/', $segments );
+
+		if ( ! $this->realPathAllowed( $path ) ) {
 			return new WP_Error(
-				code: 'invalid_path',
-				message: 'Outside of WordPress root.',
-				data: ['status' => 400],
+				code: 'unsafe_path',
+				message: 'Path is not within the allowed directory.',
+				data: ['status' => 403]
 			);
 		}
 
-		return $realpath;
+		return $path;
 	}
 
 	/**
 	 * Convert absolute file system path to semi-absolute path relative to WP installation dir.
 	 *
-	 * This will return path with slash at the beginning pf path,
-	 * but without trailing slash at the end of path.
+	 * Only a leading root prefix (the root as given, or its canonical form) is stripped, on a
+	 * directory boundary. The result always starts with a slash and never ends with one
+	 * (the root itself is `/`). A path outside the root is returned with a leading slash
+	 * but otherwise unchanged.
 	 *
 	 * @param string $fsPath The absolute file system path.
-	 * @return string 
+	 * @return string
 	 */
 	public function fsPathToWpPath( string $fsPath ): string
 	{
-		$fsPath = wp_normalize_path( $fsPath );
+		$fsPath = untrailingslashit( wp_normalize_path( $fsPath ) );
 
-		return untrailingslashit( str_ireplace( $this->basePath, '', $fsPath ) );
+		foreach ( array_unique( [ $this->basePath, $this->realBasePath ] ) as $root ) {
+			if ( $this->isInside( $fsPath, $root ) ) {
+				$relative = substr( $fsPath, strlen( $root ) );
+
+				return $relative === '' ? '/' : $relative;
+			}
+		}
+
+		return '/' . ltrim( $fsPath, '/' );
 	}
 
 	/**
-	 * Convert an absolute directory path to a URL.
+	 * Convert an absolute path inside the sandbox to a URL.
 	 *
-	 * @param string $path Absolute file system path or path relative to WP installation root dir.
+	 * @param string $path Absolute file system path.
 	 *
 	 * @return string|null Corresponding URL, or null if not inside WordPress.
 	 */
 	private function pathToUrl( string $path ): ?string
 	{
-		$path = wp_normalize_path( $path );
-		
-		if ( str_starts_with( $path, $this->basePath ) ) {
-			$relative_path = str_replace( $this->basePath, '', $path );
-		} else {
-			$relative_path = $path;
-		}
-
-		$url = site_url( $relative_path );
+		$url = site_url( $this->fsPathToWpPath( $path ) );
 
 		// Remove trailing slash if it's not root.
 		return untrailingslashit( $url );
 	}
 
-	private function pathAllowed( string $path ): bool
+	/**
+	 * Whether the canonical location of `$path` is inside the canonical root (see `resolve()`).
+	 *
+	 * @param string $path Absolute, lexically resolved path that starts with `$this->basePath`.
+	 */
+	private function realPathAllowed( string $path ): bool
 	{
-		$real_path = realpath( $path ) ?: $path;
-		$real_path = wp_normalize_path( $real_path );
+		$probe = $path;
 
-		return str_starts_with( $real_path, $this->allowedPath );
+		while ( $probe !== $this->basePath && ! file_exists( $probe ) && ! is_link( $probe ) ) {
+			$parent = wp_normalize_path( dirname( $probe ) );
+
+			if ( $parent === $probe ) {
+				break;
+			}
+
+			$probe = $parent;
+		}
+
+		$real_probe = realpath( $probe );
+
+		if ( $real_probe !== false && $this->isInside( wp_normalize_path( $real_probe ), $this->realBasePath ) ) {
+			return true;
+		}
+
+		/**
+		 * Filters whether a path may resolve (through a symlink) to a location outside the root.
+		 *
+		 * Off by default. Enable it on hosts where e.g. `wp-content/uploads` is a symlink to
+		 * another mount. `..` traversal is rejected regardless of this filter.
+		 *
+		 * @param bool   $allow Whether to allow the escape. Default false.
+		 * @param string $path  The lexically resolved absolute path.
+		 */
+		return (bool) apply_filters( 'file_explorer_allow_symlink_escape', false, $path );
 	}
 
 	/**
-	 * Ensure a path to have leading slash properly.
-	 * 
-	 * @param string $path The provided path.
+	 * Whether `$path` is `$root` or inside it (directory-boundary aware, case-insensitive on Windows).
 	 *
-	 * @return string Normalized path with proper loeading slash.
+	 * Both arguments must be normalized and have no trailing slash.
 	 */
-	private function ensureHasLeadingSlash( string $path ): string
+	private function isInside( string $path, string $root ): bool
 	{
-		$normalized_path = '/' . ltrim( wp_normalize_path( $path ), '/' );
+		if ( PHP_OS_FAMILY === 'Windows' ) {
+			$path = strtolower( $path );
+			$root = strtolower( $root );
+		}
 
-		return wp_normalize_path( $normalized_path );
+		return $path === $root || str_starts_with( $path, $root . '/' );
+	}
+
+	private function hasControlChars( string $value ): bool
+	{
+		return preg_match( '/[\x00-\x1F\x7F]/', $value ) === 1;
+	}
+
+	/**
+	 * Whether a path segment URL-decodes (one or more times) into a separator, `.`, `..`
+	 * or a control character.
+	 */
+	private function isEncodedTraversal( string $segment ): bool
+	{
+		for ( $i = 0; $i < 5; $i++ ) {
+			$decoded = rawurldecode( $segment );
+
+			if ( $decoded === $segment ) {
+				return false;
+			}
+
+			if (
+				$decoded === '.'
+				|| $decoded === '..'
+				|| strpbrk( $decoded, '/\\' ) !== false
+				|| $this->hasControlChars( $decoded )
+			) {
+				return true;
+			}
+
+			$segment = $decoded;
+		}
+
+		// Still changing after several rounds of decoding: refuse rather than guess.
+		return true;
 	}
 
 	/**

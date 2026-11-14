@@ -61,4 +61,5 @@ The code clearly intends never to expose absolute server paths. There are commen
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 3, task 04) Service methods now take **WP-relative** paths. `FileSystemController::list()` re-resolves the listed directory (`$listed_dir = $this->fsService->resolve( $path )`) only to keep passing an **absolute** path to `FsItemData::fromWpDirListItemData()`; switch it to `$this->fsService->fsPathToWpPath( $listed_dir )` here.
+- (Batch 3, task 04) `fsPathToWpPath()` now strips only a leading root (as given or canonical, boundary-aware), returns `/` for the root itself (it used to return `''`), and returns paths **outside** the root unchanged apart from a leading slash, i.e. it still leaks them. Decide whether outside paths should become `null`/an error.

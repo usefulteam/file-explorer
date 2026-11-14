@@ -25,16 +25,12 @@ use WP_REST_Response;
  *
  * Handles file system interactions through REST endpoints.
  *
- * All paths submitted by clients are treated as WordPress-relative absolute paths,
- * meaning they are always resolved as being *within* the WordPress installation root
- * (`ABSPATH`), regardless of what the client sends.
+ * All paths submitted by clients are WordPress-relative paths (e.g. `/wp-content/uploads`),
+ * passed to FileSystemService unchanged. The service resolves them with
+ * `FileSystemService::resolve()`, which is the only sandbox check: it rejects traversal above
+ * the WordPress root (`ABSPATH`), control characters and symlink escapes.
  *
- * This ensures clients cannot traverse above or outside the WordPress root,
- * providing a secure sandbox for all file system operations.
- *
- * The FileSystemService handles extra validation, including whether the path is allowed.
- * Therefore, this FileSystemController class only sanitizes the data types
- * and convert user provided path to WordPress-relative absolute path.
+ * This controller only type-checks request params; it never rewrites paths.
  */
 final class FileSystemController extends BaseController
 {
@@ -46,56 +42,18 @@ final class FileSystemController extends BaseController
 	}
 
 	/**
-	 * Convert arbitrary user provided path to WordPress-relative absolute path.
+	 * Get a path param as sent by the client.
 	 *
-	 * All paths submitted by clients are treated as WordPress-relative absolute paths,
-	 * meaning they are always resolved as being *within* the WordPress installation root
-	 * (`ABSPATH`), regardless of what the client sends.
+	 * @param WP_REST_Request $request The request object.
+	 * @param string          $key     Param name.
 	 *
-	 * Example:
-	 * Suppose WordPress is installed at `/var/www/html/wordpress`.
-	 *
-	 * - A normal request with path `/wp-content/uploads` will resolve to:
-	 *   `/var/www/html/wordpress/wp-content/uploads`
-	 *
-	 * - A malicious request with path `/../../../../etc/passwd` will **not** escape `ABSPATH`.
-	 *   Instead, it will resolve to:
-	 *   `/var/www/html/wordpress/etc/passwd`
-	 *
-	 * - Another malicious attempt with `/../../../../etc/nginx/nginx.conf` will also **not** escape.
-	 *   It will resolve to:
-	 *   `/var/www/html/wordpress/etc/nginx/nginx.conf`
-	 *
-	 * This ensures clients cannot traverse above or outside the WordPress root,
-	 * providing a secure sandbox for all file system operations.
-	 *
-	 * The FileSystemService handles path validation, including whether the path is allowed.
-	 * Therefore, this FileSystemController class only sanitizes the data types.
-	 *
+	 * @return string|null The raw path, or null if the param is missing or not a string.
 	 */
-	public function sanitize_wp_relative_path( ?string $path ): string
+	private function pathParam( WP_REST_Request $request, string $key ): ?string
 	{
-		$normalized_abspath = rtrim( wp_normalize_path( ABSPATH ), '/' );
+		$value = $request->get_param( $key );
 
-		if ( empty( $path ) ) {
-			return $normalized_abspath;
-		}
-
-		/**
-		 * Sanitize the path using WordPress built-in function.
-		 *
-		 * Remove leading slash if present to treat as relative path.
-		 *
-		 * Use WordPress wp_normalize_path() to normalize directory separators
-		 * and resolve relative path components like '..' and '.'
-		 */
-		$normalized_path = ltrim( wp_normalize_path( sanitize_text_field( $path ) ), '/' );
-
-		/**
-		 * Combine with $normalized_abspath and untrailingslashit
-		 * to create the final WordPress-relative absolute path.
-		 */
-		return untrailingslashit( "$normalized_abspath/$normalized_path" );
+		return is_string( $value ) ? $value : null;
 	}
 
 	/**
@@ -106,7 +64,7 @@ final class FileSystemController extends BaseController
 	 */
 	public function list( WP_REST_Request $request ): WP_REST_Response
 	{
-		$path           = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
+		$path           = $this->pathParam( $request, 'path' ) ?? '/';
 		$include_hidden = rest_sanitize_boolean( $request->get_param( 'include_hidden' ) );
 		$recursive      = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 
@@ -115,6 +73,10 @@ final class FileSystemController extends BaseController
 			includeHidden: $include_hidden,
 			recursive: $recursive,
 		);
+
+		// Absolute path of the listed directory, used to build `wppath`. Task 10 switches this to WP-relative.
+		$listed_dir = $result instanceof WP_Error ? null : $this->fsService->resolve( $path );
+		$listed_dir = is_string( $listed_dir ) ? $listed_dir : null;
 
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
@@ -127,7 +89,7 @@ final class FileSystemController extends BaseController
 				data: $result instanceof WP_Error
 					? null
 					: array_map(
-						fn ( WpDirListItemData $file ) => FsItemData::fromWpDirListItemData( $file, $path ),
+						fn ( WpDirListItemData $file ) => FsItemData::fromWpDirListItemData( $file, $listed_dir ),
 						$result,
 					),
 			),
@@ -143,7 +105,7 @@ final class FileSystemController extends BaseController
 	 */
 	public function rename( WP_REST_Request $request ): WP_REST_Response
 	{
-		$source_path = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
+		$source_path = $this->pathParam( $request, 'path' ) ?? '';
 		$new_name    = sanitize_file_name( strval( $request->get_param( 'new_name' ) ) );
 
 		$result = $this->fsService->rename( $source_path, $new_name );
@@ -167,7 +129,7 @@ final class FileSystemController extends BaseController
 	 */
 	public function delete( WP_REST_Request $request ): WP_REST_Response
 	{
-		$path = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
+		$path = $this->pathParam( $request, 'path' ) ?? '';
 
 		$result = $this->fsService->delete( $path );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
@@ -189,8 +151,8 @@ final class FileSystemController extends BaseController
 	 */
 	public function copy( WP_REST_Request $request ): WP_REST_Response
 	{
-		$source      = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
-		$destination = $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) );
+		$source      = $this->pathParam( $request, 'path' ) ?? '';
+		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
 		$result = $this->fsService->copy(
@@ -219,8 +181,8 @@ final class FileSystemController extends BaseController
 	 */
 	public function move( WP_REST_Request $request ): WP_REST_Response
 	{
-		$source      = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
-		$destination = $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) );
+		$source      = $this->pathParam( $request, 'path' ) ?? '';
+		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
 		$result = $this->fsService->move(
@@ -253,15 +215,11 @@ final class FileSystemController extends BaseController
 		$file  = isset( $files['file'] ) && is_array( $files['file'] ) ? $files['file'] : null;
 
 		/**
-		 * Custom upload directory path.
-		 * Nullable to allow uploading to default wp_upload_dir().
-		 *
-		 * @var string|null $destination
+		 * Custom upload directory path (WP-relative).
+		 * Null (missing or '') to upload to the default wp_upload_dir().
 		 */
-		$destination = $request->get_param( 'destination' );
-		$destination = ! empty( $destination ) && is_string( $destination )
-			? $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) )
-			: null;
+		$destination = $this->pathParam( $request, 'destination' );
+		$destination = $destination === '' ? null : $destination;
 
 		$result = $this->fsService->upload( $file, $destination );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
@@ -290,15 +248,11 @@ final class FileSystemController extends BaseController
 		$files = $request->get_file_params();
 
 		/**
-		 * Custom upload directory path.
-		 * Nullable to allow uploading to default wp_upload_dir().
-		 *
-		 * @var string|null $destination
+		 * Custom upload directory path (WP-relative).
+		 * Null (missing or '') to upload to the default wp_upload_dir().
 		 */
-		$destination = $request->get_param( 'destination' );
-		$destination = ! empty( $destination ) && is_string( $destination )
-			? $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) )
-			: null;
+		$destination = $this->pathParam( $request, 'destination' );
+		$destination = $destination === '' ? null : $destination;
 
 		$result  = $this->fsService->uploadMultiple( $files, $destination );
 		$status  = 200;
@@ -343,22 +297,17 @@ final class FileSystemController extends BaseController
 	 */
 	public function archive( WP_REST_Request $request ): WP_REST_Response
 	{
-		$unsanitized_paths = $request->get_param( 'paths' );
+		$raw_paths = $request->get_param( 'paths' );
 
-		/** @var string[] $paths */
-		$paths = [];
+		/**
+		 * WP-relative paths, passed through unchanged. The service rejects the whole request
+		 * if any of them is not a string or is outside the sandbox.
+		 *
+		 * @var mixed[] $paths
+		 */
+		$paths = is_array( $raw_paths ) ? array_values( $raw_paths ) : [];
 
-		if ( !empty( $unsanitized_paths ) && is_array( $unsanitized_paths ) ) {
-			foreach ( $unsanitized_paths as $unsanitized_path ) {
-				if ( !is_string( $unsanitized_path ) ) {
-					continue;
-				}
-
-				$paths[] = $this->sanitize_wp_relative_path( $unsanitized_path );
-			}
-		}
-
-		$destination = $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) );
+		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 
 		$result = $this->fsService->archive( $paths, $destination );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
@@ -382,8 +331,8 @@ final class FileSystemController extends BaseController
 	 */
 	public function extractArchive( WP_REST_Request $request ): WP_REST_Response
 	{
-		$zip_path    = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
-		$destination = $this->sanitize_wp_relative_path( $request->get_param( 'destination' ) );
+		$zip_path    = $this->pathParam( $request, 'path' ) ?? '';
+		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 
 		$result = $this->fsService->extractArchive( $zip_path, $destination );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
@@ -406,7 +355,7 @@ final class FileSystemController extends BaseController
 	 */
 	public function chmod( WP_REST_Request $request ): WP_REST_Response
 	{
-		$path      = $this->sanitize_wp_relative_path( $request->get_param( 'path' ) );
+		$path      = $this->pathParam( $request, 'path' ) ?? '';
 		$mode      = sanitize_text_field( strval( $request->get_param( 'mode' ) ) );
 		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 
