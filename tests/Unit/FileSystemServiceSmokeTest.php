@@ -42,7 +42,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 	public function testListReturnsEntriesOfRootDirectory(): void
 	{
-		$result = $this->service->list( '/' );
+		$result = $this->service->list( '/', includeHidden: true );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
 		$result = $result->items;
@@ -61,16 +61,16 @@ final class FileSystemServiceSmokeTest extends TestCase
 		$this->assertSame( 'd', $byName['wp-content']->type );
 	}
 
-	public function testListCanExcludeHiddenEntries(): void
+	public function testListExcludesHiddenEntriesExplicitlyAndByDefault(): void
 	{
-		$result = $this->service->list( '/', includeHidden: false );
+		foreach ( [ 'explicit' => $this->service->list( '/', includeHidden: false ), 'default' => $this->service->list( '/' ) ] as $case => $result ) {
+			$this->assertNotInstanceOf( WP_Error::class, $result, $case );
 
-		$this->assertNotInstanceOf( WP_Error::class, $result );
+			$names = array_map( static fn( WpDirListItemData $item ): string => $item->name, $result->items );
+			sort( $names );
 
-		$names = array_map( static fn( WpDirListItemData $item ): string => $item->name, $result->items );
-		sort( $names );
-
-		$this->assertSame( [ 'index.php', 'wp-content' ], array_values( $names ) );
+			$this->assertSame( [ 'index.php', 'wp-content' ], array_values( $names ), $case );
+		}
 	}
 
 	public function testListRecursesIntoSubdirectories(): void

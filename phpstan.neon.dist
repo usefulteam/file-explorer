@@ -1,0 +1,17 @@
+includes:
+	- vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+	level: 6
+	# Filter results and WP return values are only typed by PHPDoc; the code re-checks them on purpose.
+	treatPhpDocTypesAsCertain: false
+	# Filesystem state changes between calls (exists(), is_link()...), so never cache their results.
+	rememberPossiblyImpureFunctionValues: false
+	paths:
+		- file-explorer.php
+		- App.php
+		- Config.php
+		- api
+		- modules
+	bootstrapFiles:
+		- phpstan-bootstrap.php

@@ -242,9 +242,6 @@ final class CapabilitiesTest extends TestCase
 	{
 		$routes = [];
 
-		// The controller's default service loads `wp-admin/includes/file.php` unless this exists.
-		Functions\when( 'request_filesystem_credentials' )->justReturn( true );
-
 		Functions\when( 'register_rest_route' )->alias(
 			static function ( string $namespace, string $route, array $args ) use ( &$routes ): bool {
 				foreach ( isset( $args['methods'] ) ? [ $args ] : $args as $handler ) {

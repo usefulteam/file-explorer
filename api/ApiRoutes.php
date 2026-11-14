@@ -15,15 +15,15 @@ final readonly class ApiRoutes
 	 *
 	 * @var string
 	 */
-	private readonly string $root;
+	private string $root;
 
 	/**
 	 * @param string $namespace The API namespace.
 	 * @param string $version   The API version.
 	 */
 	public function __construct(
-		private readonly string $namespace = 'file-explorer',
-		private readonly string $version = 'v1'
+		private string $namespace = 'file-explorer',
+		private string $version = 'v1'
 	)
 	{
 		$this->root = $this->namespace . '/' . $this->version;
@@ -60,7 +60,7 @@ final readonly class ApiRoutes
 						description: 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.',
 						required: false,
 					),
-					'include_hidden' => $this->boolArg( 'Optionally include details of hidden ("." prefixed) files.' ),
+					'include_hidden' => $this->boolArg( 'Whether to include hidden ("." prefixed) files and directories.', default: false ),
 					'recursive'      => $this->boolArg( 'Whether to include nested directories, down to the maximum depth (filter file_explorer_max_list_depth, default 3). Ignored when depth is sent.' ),
 					'depth'          => [
 						'description'       => 'How many levels of nested directories to include (0 = none). Clamped to the maximum depth. At most file_explorer_max_list_entries entries (default 5000) are returned; "truncated" is true when that cap is hit. Directories come first, then files, each sorted by name.',
@@ -211,6 +211,8 @@ final readonly class ApiRoutes
 	 *
 	 * @param string $description Argument description.
 	 * @param bool   $required    Whether the argument is required. Optional paths also accept null or ''.
+	 *
+	 * @return array<string, mixed> Argument schema for `register_rest_route()`.
 	 */
 	private function pathArg( string $description, bool $required = true ): array
 	{
@@ -247,6 +249,8 @@ final readonly class ApiRoutes
 	 * validates it again.
 	 *
 	 * @param string $description Argument description.
+	 *
+	 * @return array<string, mixed> Argument schema for `register_rest_route()`.
 	 */
 	private function modeArg( string $description ): array
 	{
@@ -266,6 +270,8 @@ final readonly class ApiRoutes
 	 *
 	 * @param string    $description Argument description.
 	 * @param bool|null $default     Default value, or null for none.
+	 *
+	 * @return array<string, mixed> Argument schema for `register_rest_route()`.
 	 */
 	private function boolArg( string $description, ?bool $default = null ): array
 	{

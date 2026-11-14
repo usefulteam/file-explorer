@@ -5,28 +5,28 @@ declare( strict_types=1 );
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
 /**
- * DTO for item in the list returned by FileSystemController::list()
+ * A file or directory as sent to REST clients (list entries and every single-item result).
  *
  * This is a simplified & modified version of WpDirListItemData. Items built from the filesystem
  * (uploads, archives, copy/move results...) come from `FileSystemService`; this class never
  * touches the filesystem itself.
  *
- * @see /wp-content/plugins/file-explorer/modules/Fs/Dto/WpDirListItemData.php
- * @see /wp-content/plugins/file-explorer/api/Controllers/FileSystemController.php
+ * @see WpDirListItemData (modules/Fs/Dto/WpDirListItemData.php)
+ * @see \Usefulteam\FileExplorer\Api\Controllers\FileSystemController (api/Controllers/FileSystemController.php)
  */
 final readonly class FsItemData
 {
 	/**
 	 * @param string                  $name         Name of the file or directory.
-	 * @param string|null             $wppath       Relative path to the WP root dir path. 
-	 *                                              Null if not set, to reduce payload data when sending response.
-	 *                                              The clients can however build wppath property easily.
+	 * @param string|null             $wppath       Path relative to the WP root dir, with a leading slash
+	 *                                              (e.g. `/wp-content/a.txt`). Never an absolute path.
+	 *                                              Null if unknown.
 	 * @param string                  $permsn       Octal representation of permissions formatted in string.
 	 * @param int|null                $size         Size of the file in bytes. Null if unknown.
 	 * @param int|null                $lastmodunix  Last modified time as a Unix timestamp. Null if unknown.
 	 * @param 'f'|'d'                 $type         Type of the item: 'f' for file or 'd' for directory.
-	 * @param FsItemData[]|null       $files        If the item is a directory and recursive is true,
-	 *                                              this will contain a nested array of files. Null otherwise.
+	 * @param FsItemData[]|null       $files        Children of a directory that the listing descended into
+	 *                                              (see the list route's `depth`). Null otherwise.
 	 * @param string|null             $mime         Mime type of a file when known (e.g. after an upload). Null otherwise.
 	 */
 	public function __construct(
@@ -41,6 +41,9 @@ final readonly class FsItemData
 	) {
 	}
 
+	/**
+	 * @param array<string, mixed> $data Item fields, e.g. from a decoded response.
+	 */
 	public static function fromArray( array $data ): self
 	{
 		/** @var FsItemData[] $files */

@@ -10,7 +10,6 @@ use Usefulteam\FileExplorer\Modules\Fs\Dto\DirListResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ExtractResultData;
-use Usefulteam\FileExplorer\Modules\Fs\Dto\FsResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpUploadResultData;
 use WP_Error;
 use WP_Filesystem_Base;
@@ -178,7 +177,7 @@ final class FileSystemService
 	 * @param string   $path          Optional. WP-relative path of the directory to list its children.
 	 *                                Default '/' (the root). `''` also means the root.
 	 * @param bool     $includeHidden Optional. Whether to include details of hidden ("." prefixed) files.
-	 *                                Default true.
+	 *                                Default false (same as the REST route).
 	 * @param bool     $recursive     Optional. Whether to include nested directories down to the
 	 *                                maximum depth. Ignored when `$depth` is given. Default false.
 	 * @param int|null $depth         Optional. Nesting depth (clamped to `0..max`). Default null.
@@ -187,7 +186,7 @@ final class FileSystemService
 	 */
 	public function list(
 		string $path = '/',
-		bool $includeHidden = true,
+		bool $includeHidden = false,
 		bool $recursive = false,
 		?int $depth = null,
 	): DirListResultData|WP_Error
@@ -596,13 +595,10 @@ final class FileSystemService
 	 * `$overwrite`, which replaces it (same type only: 409 `target_type_mismatch` otherwise);
 	 * the old item is only deleted once the copy succeeded. A failed copy is 500 `copy_failed`.
 	 *
-	 * @param string          $source      WP-relative path of the source (file/directory).
-	 * @param string          $destination WP-relative path of the copied item.
-	 * @param bool            $overwrite   Optional. Whether to overwrite the destination if it exists.
-	 *                                     Default false.
-	 * @param int|string|null $mode        Optional. Octal permission mode.
-	 *                                     Accepts mode like 0755, 755, '0755', '755' (will be converted to octal).
-	 *                                     Default null.
+	 * @param string $source      WP-relative path of the source (file/directory).
+	 * @param string $destination WP-relative path of the copied item.
+	 * @param bool   $overwrite   Optional. Whether to overwrite the destination if it exists.
+	 *                            Default false.
 	 *
 	 * @return FsItemData|WP_Error Data of newly copied item, or WP_Error on failure.
 	 */
@@ -610,7 +606,6 @@ final class FileSystemService
 		string $source,
 		string $destination,
 		bool $overwrite = false,
-		int|string|null $mode = null,
 	): FsItemData|WP_Error
 	{
 		if ( $source === '' ) {
@@ -711,7 +706,6 @@ final class FileSystemService
 				source: $source,
 				destination: $destination,
 				overwrite: false,
-				mode: $mode ?? false,
 			);
 
 		if ( ! $this->writeReplacing( $destination, $write ) ) {
@@ -1299,7 +1293,7 @@ final class FileSystemService
 	 *   error: string|false
 	 * } $uploads The uploads directory data.
 	 *
-	 * @return array
+	 * @return array<string, mixed>
 	 */
 	public function customUploadDir( array $uploads ): array
 	{
@@ -2368,6 +2362,9 @@ final class FileSystemService
 				return true;
 			}
 
+			// The failed write may have left something behind: don't trust cached stat results.
+			clearstatcache();
+
 			if ( $this->wpfs->exists( $destination ) || is_link( $destination ) ) {
 				$this->deleteTree( $destination );
 			}
@@ -3125,26 +3122,5 @@ final class FileSystemService
 
 		// Still changing after several rounds of decoding: refuse rather than guess.
 		return true;
-	}
-
-	/**
-	 * Ensure that the given directory exists.
-	 *
-	 * @param string $dir Absolute path to the directory.
-	 * @return void
-	 */
-	private function ensureDirectory( string $dir ): void {
-		if ( ! $this->wpfs->is_dir( $dir ) ) {
-			wp_mkdir_p( $dir );
-		}
-	}
-
-	/**
-	 * Get the file name without the path and extension.
-	 */
-	private function getFileNameWithoutExt( string $filePath ): string
-	{
-		$filename = wp_basename( $filePath );
-		return pathinfo( $filename, PATHINFO_FILENAME );
 	}
 }

@@ -16,6 +16,9 @@ readonly class ExtractResultData
 	) {
 	}
 
+	/**
+	 * @param array<string, mixed> $data `dir` and `items` (FsItemData or arrays of their fields).
+	 */
 	public static function fromArray( array $data ): self
 	{
 		/** @var FsItemData[] $items */

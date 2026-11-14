@@ -24,6 +24,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
   - `vendor/`: Composer dependencies (untracked since task 02; run `composer install`). **Never edit this by hand.**
 - **Conventions:** follow the existing style. That means `declare( strict_types=1 );`, tabs, WordPress-style spaces inside parentheses, named arguments, `final readonly` DTOs, and services returning `Result|WP_Error` with `data: ['status' => <http code>]`.
 - **Environment:** PHP 8.4 CLI and Composer are installed locally. WordPress is **not**, so WP functions can only be exercised through the test harness from task 02 (Brain Monkey or stubs) or a real WP site provided by the user.
+- **Static analysis:** `composer analyse` runs PHPStan level 6 (task 16) with no baseline; keep it at zero errors.
 - **Tests:** a PHPUnit + Brain Monkey harness exists (task 02). Run `composer test`. Put tests in `tests/Unit/`, extend `Usefulteam\FileExplorer\Tests\Unit\TestCase` (gives an empty `ABSPATH` temp dir per test plus `makeTree()`), mock `current_user_can` etc. with `Brain\Monkey\Functions\when()`, and construct the service as `new FileSystemService( $GLOBALS['wp_filesystem'] )` and pass it WP-relative paths (`'/wp-content'`), not `ABSPATH`-based ones. WP stubs live in `tests/stubs/`. Endpoint tests drive `new FileSystemController( $service )` with the simplified `WP_REST_Request` stub (`new WP_REST_Request( 'POST', '/route', $params )`; see `tests/Unit/ResponsePathLeakTest.php`) and **must** call `$this->assertNoAbsolutePath( $response )` (task 10) on every response, errors included. Authorisation goes through `Modules\Fs\Services\Capabilities` (task 06): tests mock `current_user_can` (and `is_multisite`, `wp_is_file_mod_allowed`, which have faithful stubs that `when()` can override). `CapabilitiesTest::registeredRoutes()` shows how to capture route definitions and call their `permission_callback`.
 - **Dependencies:** `vendor/` is **not** committed (it's in `.gitignore`). Run `composer install` after cloning. On Windows, Composer's `.bat` wrapper eats `^` in PowerShell, so write constraints as `~X.Y` on the command line (or edit `composer.json` directly).
 - **Security stance:** this plugin gives write access to the whole WP install. Treat every path, file name and archive entry from a client as hostile, even when it comes from an administrator.
@@ -47,7 +48,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | done |
 | 14 | [Make filesystem access consistent (WP_Filesystem vs direct PHP)](14-filesystem-layer.md) | P2 robustness | 05, 11, 12, 13 | done |
 | 15 | [Performance: lazy service, list limits](15-performance.md) | P2 perf | 03 | done |
-| 16 | [Dead code, docblocks, Composer and README cleanup](16-cleanup-and-docs.md) | P3 hygiene | all others | todo |
+| 16 | [Dead code, docblocks, Composer and README cleanup](16-cleanup-and-docs.md) | P3 hygiene | all others | done |
 
 ### Batches (one agent session per batch)
 
@@ -63,7 +64,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 6 | 08, 11 | chmod; copy, move and delete | done |
 | 7 | 12, 13 | Uploads, archive creation | done |
 | 8 | 14, 15 | Filesystem layer, performance | done |
-| 9 | 16 | Cleanup and docs | todo |
+| 9 | 16 | Cleanup and docs | done |
 
 A batch is `done` when all its tasks are `done`, or `partial` if any task ended up `blocked`.
 

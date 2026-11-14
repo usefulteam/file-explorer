@@ -18,6 +18,9 @@ readonly class WpUploadResultData
 	) {
 	}
 
+	/**
+	 * @param array<string, mixed> $data The array returned by `wp_handle_upload()`.
+	 */
 	public static function fromArray( array $data ): self
 	{
 		return new self(

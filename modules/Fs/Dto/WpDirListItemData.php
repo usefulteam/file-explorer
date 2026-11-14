@@ -43,6 +43,9 @@ final readonly class WpDirListItemData
 	) {
 	}
 
+	/**
+	 * @param array<string, mixed> $data One entry of `WP_Filesystem_Base::dirlist()`.
+	 */
 	public static function fromArray( array $data ): self
 	{
 		/** @var WpDirListItemData[] $files */

@@ -42,10 +42,10 @@
 
 ## Acceptance criteria
 
-- [ ] `grep -rn "TypeUtil\|ensureDirectory\|getFileNameWithoutExt" --include=*.php . --exclude-dir=vendor` returns nothing.
-- [ ] Every JSON block in the README parses. Check with a short script that extracts the ```json fences and runs `json_decode` on each.
-- [ ] `composer validate` and `composer test` pass.
-- [ ] `php -l` passes for every non-vendor PHP file.
+- [x] `grep -rn "TypeUtil\|ensureDirectory\|getFileNameWithoutExt" --include=*.php . --exclude-dir=vendor` returns nothing.
+- [x] Every JSON block in the README parses. Check with a short script that extracts the ```json fences and runs `json_decode` on each.
+- [x] `composer validate` and `composer test` pass.
+- [x] `php -l` passes for every non-vendor PHP file.
 
 ## Verification
 
@@ -66,3 +66,9 @@
 - (Batch 7, task 13) README Create Archive section is up to date. `ArchiveResultData::url` is now `site_url()`-based via `pathToUrl()` (empty string when outside the root); it's still not sent to clients. New filter to list in the README Filters section: `file_explorer_archive_limits` (`max_entries` 10000, `max_total_bytes` 512 MiB). `ArchiveResponse` is still unused (delete it).
 - (Batch 8, task 14) README must state the **direct filesystem requirement** (`FS_METHOD=direct`; otherwise every endpoint returns 503 `filesystem_unavailable`). `FsItemData::fromWpUploadResultData()` / `fromArchiveResultData()` are gone (use `FileSystemService::resultItemData()`). The comment above `request_filesystem_credentials` in `CapabilitiesTest::registeredRoutes()` is stale (the controller no longer builds a service on construction); that mock can go.
 - (Batch 8, task 15) README list section: new `depth` param (integer, clamped), `recursive` now means "down to the max depth", response has a top-level `truncated` flag, entries are sorted (directories first, then name, case-insensitive), and a directory that wasn't listed has `files: null` (non-recursive listings used to give `[]`). New filters for the Filters section: `file_explorer_max_list_depth` (default 3) and `file_explorer_max_list_entries` (default 5000). A missing `include_hidden` means `false` at the endpoint (the service default is `true`); decide whether that's intended and document it. Pagination (`page` / `per_page`) was not implemented.
+- (Batch 9, task 16, done) Decisions: `include_hidden` defaults to `false` in both the route (explicit `default`) and `FileSystemService::list()`. The user chose **PHPStan only** (no PHPCS, no Psalm): level 6 with `szepeviktor/phpstan-wordpress`, `composer analyse`, **no baseline**. The config sets `treatPhpDocTypesAsCertain: false` (filter results are re-checked on purpose) and `rememberPossiblyImpureFunctionValues: false` (filesystem state changes between calls). `copy()` lost its unused `$mode` param. Empty `App` hooks (activation, `init`) and the no-op `new SpaSetup()` were removed; the `SpaSetup` stub class stays. The controller has a new `boolParam()` helper wrapping `rest_sanitize_boolean()`.
+- (Batch 9) Open follow-ups, not done (out of scope for a cleanup task):
+  - REST error responses only carry `success`, `message`, `data: null`. The `WP_Error` code and extra data (`entries`, `failed`, `missing`, `conflicts`) never reach REST clients; the README now says so. Consider adding a `code` field (and maybe the extra data) to the envelope.
+  - `move()` / `rename()` of a directory holding a names-anywhere protected entry (e.g. `.htaccess`) is still allowed (see the Batch 6 note); decide whether moving counts as modifying.
+  - `extractOpenedZip()` still builds its `FsItemData` by hand (directory `size` is the raw `filesize()`, not null as with `buildItemData()`).
+  - `composer validate` warns that the `version` field should be dropped if the package is ever published on Packagist.

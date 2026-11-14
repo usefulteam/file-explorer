@@ -8,13 +8,10 @@ use Usefulteam\FileExplorer\Modules\Base\Response\BaseResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\UploadItemResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
-use Usefulteam\FileExplorer\Modules\Fs\Response\ArchiveResponse;
-use Usefulteam\FileExplorer\Modules\Fs\Response\ChmodResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\DirListResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\ExtractResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\FsItemResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\UploadMultipleResponse;
-use Usefulteam\FileExplorer\Modules\Fs\Response\UploadResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
 use WP_REST_Request;
@@ -78,7 +75,7 @@ final class FileSystemController extends BaseController
 	/**
 	 * Response of an endpoint whose service couldn't be built (see `fs()`).
 	 *
-	 * @return WP_REST_Response<BaseResponse>
+	 * @return WP_REST_Response Body: BaseResponse.
 	 */
 	private function unavailableResponse( WP_Error $error ): WP_REST_Response
 	{
@@ -107,6 +104,18 @@ final class FileSystemController extends BaseController
 	}
 
 	/**
+	 * Get a boolean param (`rest_sanitize_boolean()` semantics; missing or non-scalar means false).
+	 */
+	private function boolParam( WP_REST_Request $request, string $key ): bool
+	{
+		$value = $request->get_param( $key );
+
+		return is_bool( $value ) || is_string( $value ) || is_int( $value )
+			? rest_sanitize_boolean( $value )
+			: false;
+	}
+
+	/**
 	 * Get a permission mode param as sent by the client.
 	 *
 	 * @return string|null The raw mode (scalars as strings, so the service can echo them), or null if missing.
@@ -126,13 +135,13 @@ final class FileSystemController extends BaseController
 	 * List files and directories in given path.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<DirListResponse>
+	 * @return WP_REST_Response Body: DirListResponse.
 	 */
 	public function list( WP_REST_Request $request ): WP_REST_Response
 	{
 		$path           = $this->pathParam( $request, 'path' ) ?? '/';
-		$include_hidden = rest_sanitize_boolean( $request->get_param( 'include_hidden' ) );
-		$recursive      = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
+		$include_hidden = $this->boolParam( $request, 'include_hidden' );
+		$recursive      = $this->boolParam( $request, 'recursive' );
 		$depth          = $request->get_param( 'depth' );
 		$depth          = is_int( $depth ) || ( is_string( $depth ) && ctype_digit( $depth ) ) ? (int) $depth : null;
 
@@ -177,7 +186,7 @@ final class FileSystemController extends BaseController
 	 * Rename a file or directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function rename( WP_REST_Request $request ): WP_REST_Response
 	{
@@ -208,12 +217,12 @@ final class FileSystemController extends BaseController
 	 * Delete a file or directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<BaseResponse>
+	 * @return WP_REST_Response Body: BaseResponse.
 	 */
 	public function delete( WP_REST_Request $request ): WP_REST_Response
 	{
 		$path      = $this->pathParam( $request, 'path' ) ?? '';
-		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
+		$recursive = $this->boolParam( $request, 'recursive' );
 
 		$fs = $this->fs();
 
@@ -237,13 +246,13 @@ final class FileSystemController extends BaseController
 	 * Copy a file or directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function copy( WP_REST_Request $request ): WP_REST_Response
 	{
 		$source      = $this->pathParam( $request, 'path' ) ?? '';
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
-		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
+		$overwrite   = $this->boolParam( $request, 'overwrite' );
 
 		$fs = $this->fs();
 
@@ -273,13 +282,13 @@ final class FileSystemController extends BaseController
 	 * Move a file or directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function move( WP_REST_Request $request ): WP_REST_Response
 	{
 		$source      = $this->pathParam( $request, 'path' ) ?? '';
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
-		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
+		$overwrite   = $this->boolParam( $request, 'overwrite' );
 
 		$fs = $this->fs();
 
@@ -309,7 +318,7 @@ final class FileSystemController extends BaseController
 	 * Upload a file.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function upload( WP_REST_Request $request ): WP_REST_Response
 	{
@@ -349,7 +358,7 @@ final class FileSystemController extends BaseController
 	 * Upload multiple files.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<UploadMultipleResponse>
+	 * @return WP_REST_Response Body: UploadMultipleResponse.
 	 */
 	public function uploadMultiple( WP_REST_Request $request ): WP_REST_Response
 	{
@@ -448,7 +457,7 @@ final class FileSystemController extends BaseController
 	 * Archive files and directories.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function archive( WP_REST_Request $request ): WP_REST_Response
 	{
@@ -488,13 +497,13 @@ final class FileSystemController extends BaseController
 	 * Extract a zip archive to a directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<ExtractResponse>
+	 * @return WP_REST_Response Body: ExtractResponse.
 	 */
 	public function extractArchive( WP_REST_Request $request ): WP_REST_Response
 	{
 		$zip_path    = $this->pathParam( $request, 'path' ) ?? '';
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
-		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
+		$overwrite   = $this->boolParam( $request, 'overwrite' );
 
 		$fs = $this->fs();
 
@@ -519,13 +528,13 @@ final class FileSystemController extends BaseController
 	 * Change the permissions of a file or directory.
 	 *
 	 * @param WP_REST_Request $request The request object.
-	 * @return WP_REST_Response<FsItemResponse>
+	 * @return WP_REST_Response Body: FsItemResponse.
 	 */
 	public function chmod( WP_REST_Request $request ): WP_REST_Response
 	{
 		$path      = $this->pathParam( $request, 'path' ) ?? '';
-		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
-		$force     = rest_sanitize_boolean( $request->get_param( 'force' ) );
+		$recursive = $this->boolParam( $request, 'recursive' );
+		$force     = $this->boolParam( $request, 'force' );
 
 		$fs = $this->fs();
 
