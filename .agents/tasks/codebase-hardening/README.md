@@ -39,7 +39,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | done |
 | 06 | [Capability checks, multisite and `DISALLOW_FILE_*`](06-capabilities.md) | P1 security | 03 | done |
 | 07 | [Protected paths and executable file types](07-protected-paths.md) | P1 security | 04, 06 | done |
-| 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | todo |
+| 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | done |
 | 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | done |
 | 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | done |
 | 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | todo |

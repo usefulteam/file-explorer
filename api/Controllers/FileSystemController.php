@@ -60,6 +60,22 @@ final class FileSystemController extends BaseController
 	}
 
 	/**
+	 * Get a permission mode param as sent by the client.
+	 *
+	 * @return string|null The raw mode (scalars as strings, so the service can echo them), or null if missing.
+	 */
+	private function modeParam( WP_REST_Request $request, string $key ): ?string
+	{
+		$value = $request->get_param( $key );
+
+		if ( $value === null ) {
+			return null;
+		}
+
+		return is_scalar( $value ) ? (string) $value : '';
+	}
+
+	/**
 	 * List files and directories in given path.
 	 *
 	 * @param WP_REST_Request $request The request object.
@@ -360,10 +376,18 @@ final class FileSystemController extends BaseController
 	public function chmod( WP_REST_Request $request ): WP_REST_Response
 	{
 		$path      = $this->pathParam( $request, 'path' ) ?? '';
-		$mode      = sanitize_text_field( strval( $request->get_param( 'mode' ) ) );
 		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
+		$force     = rest_sanitize_boolean( $request->get_param( 'force' ) );
 
-		$result = $this->fsService->chmod( $path, $mode, $recursive );
+		// Modes are passed as sent; the service validates them and echoes invalid ones.
+		$result = $this->fsService->chmod(
+			path: $path,
+			mode: $this->modeParam( $request, 'mode' ),
+			recursive: $recursive,
+			fileMode: $this->modeParam( $request, 'file_mode' ),
+			dirMode: $this->modeParam( $request, 'dir_mode' ),
+			force: $force,
+		);
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(

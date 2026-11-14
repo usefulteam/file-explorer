@@ -123,16 +123,11 @@ final readonly class ApiRoutes
 			'permission_callback' => $this->permission( Capabilities::CHMOD ),
 			'args'                => [
 				'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to change permissions for.' ),
-				'mode'      => [
-					'description'       => 'Permission mode (e.g., 755, 0755) formatted in string.',
-					'type'              => 'string',
-					'required'          => true,
-					'pattern'           => '^0?[0-7]{3}$',
-					'sanitize_callback' => 'sanitize_text_field',
-					// Enforces `type` and `pattern` from this schema.
-					'validate_callback' => 'rest_validate_request_arg',
-				],
-				'recursive' => $this->boolArg( 'Whether to apply permissions recursively to subdirectories and files.', default: false ),
+				'mode'      => $this->modeArg( 'Mode of the item itself, e.g. "755" or "0644". Required unless recursive on a directory (or the item\'s type has file_mode / dir_mode). When recursive, also the default dir_mode.' ),
+				'recursive' => $this->boolArg( 'Whether to apply permissions to everything inside a directory: directories get dir_mode, files get file_mode. Symlinks are skipped.', default: false ),
+				'file_mode' => $this->modeArg( 'Mode of files when recursive. Default FS_CHMOD_FILE (usually 0644).' ),
+				'dir_mode'  => $this->modeArg( 'Mode of directories (the target included) when recursive. Default mode, then FS_CHMOD_DIR (usually 0755).' ),
+				'force'     => $this->boolArg( 'Apply modes that remove the owner\'s read permission (files) or read/execute permission (directories). Refused with 400 unsafe_permission otherwise.', default: false ),
 			],
 		] );
 
@@ -235,6 +230,26 @@ final readonly class ApiRoutes
 		return is_string( $param )
 			&& $param !== ''
 			&& preg_match( '/[\x00-\x1F\x7F]/', $param ) !== 1;
+	}
+
+	/**
+	 * Schema for an optional permission mode argument: three octal digits with an optional
+	 * leading 0 (no setuid, setgid or sticky bits). The raw value reaches the service, which
+	 * validates it again.
+	 *
+	 * @param string $description Argument description.
+	 */
+	private function modeArg( string $description ): array
+	{
+		return [
+			'description'       => $description,
+			'type'              => 'string',
+			'required'          => false,
+			'pattern'           => '^0?[0-7]{3}$',
+			'sanitize_callback' => static fn ( $param ) => $param,
+			// Enforces `type` and `pattern` from this schema.
+			'validate_callback' => 'rest_validate_request_arg',
+		];
 	}
 
 	/**

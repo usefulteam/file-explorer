@@ -699,8 +699,30 @@ Change permissions of a file or directory.
 | Request Body Params | Required | Value Example                                |
 | ------------------- | -------- | -------------------------------------------- |
 | `path`              | Yes      | `"/wp-content/custom-dir"`                   |
-| `mode`              | Yes      | `"0755"`                                     |
+| `mode`              | See below | `"0755"`                                    |
 | `recursive`         | No       | Either: `"0"`, `"1"`, `"true"`, or `"false"` |
+| `file_mode`         | No       | `"0644"`                                     |
+| `dir_mode`          | No       | `"0755"`                                     |
+| `force`             | No       | Either: `"0"`, `"1"`, `"true"`, or `"false"` |
+
+- **Modes** are strings of three octal digits with an optional leading `0` (`"755"`, `"0644"`).
+  Anything else, including setuid/setgid/sticky bits such as `"4755"`, is refused with
+  `400 invalid_permission`, and the message echoes what you sent.
+- **Not recursive** (or recursive on a file): the item gets `mode`. It's required, unless the
+  item's type has `dir_mode` / `file_mode` instead (`400 mode_required`).
+- **Recursive on a directory:** the directory and every directory inside it get `dir_mode`
+  (default: `mode`, then WordPress's `FS_CHMOD_DIR`, usually `0755`); every file gets `file_mode`
+  (default: `FS_CHMOD_FILE`, usually `0644`). Files never get `mode`, so a directory mode such as
+  `0755` can't make every file executable. Symlinks are skipped, never followed. If a protected
+  path (e.g. a `.htaccess`) is anywhere in the tree, nothing is changed (`403 protected_path`).
+  If some items fail, the response is `500 chmod_failed` with their paths in `data.failed`;
+  the other items keep their new modes.
+- **Safety floor:** a mode that removes the owner's read permission from a file, or the
+  owner's read or execute permission from a directory, can lock the site out, so it's refused
+  with `400 unsafe_permission` unless `force` is `true`.
+- The response is read back from the filesystem after the change (`permsn`, `type`, `size`,
+  `lastmodunix`). On Windows, `chmod` only toggles the read-only flag, so `permsn` may differ
+  from what you asked for.
 
 **cURL example:**
 
@@ -725,14 +747,17 @@ curl -X PATCH \
     "mode": "0755"
   }'
 
-# Update permissions for a directory and recursively for subdirectories and files (not recommended).
+# Update permissions for a directory and everything inside it:
+# directories get dir_mode, files get file_mode.
 curl -X PATCH \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/chmod" \
   -u "USERNAME:APPLICATION_PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{
-		"path": "/wp-content/custom-dir",
-    "mode": "0664"
+    "path": "/wp-content/custom-dir",
+    "recursive": true,
+    "dir_mode": "0755",
+    "file_mode": "0644"
   }'
 ```
 
@@ -742,14 +767,15 @@ curl -X PATCH \
   "success": true,
   "message": "Permissions updated successfully.",
   "data": {
-		"name": "custom-dir",
-		"wppath": "wp-content/custom-dir",
-		"permsn": "0755",
-		"size": 4096,
-		"lastmodunix": 1703097600,
-		"type": "d",
-		"files": null,
-	}
+    "name": "custom-dir",
+    "wppath": "/wp-content/custom-dir",
+    "permsn": "0755",
+    "size": null,
+    "lastmodunix": 1703097600,
+    "type": "d",
+    "files": null,
+    "mime": null
+  }
 }
 ```
 
@@ -757,7 +783,7 @@ curl -X PATCH \
 ```json
 {
   "success": false,
-  "message": "Invalid permission value: 0123abcde755",
+  "message": "Invalid permission value for mode: \"0123abcde755\". Use three octal digits with an optional leading 0 (e.g. \"755\" or \"0644\"). Setuid, setgid and sticky bits are not allowed.",
   "data": null
 }
 ```

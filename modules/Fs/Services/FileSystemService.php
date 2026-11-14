@@ -1655,20 +1655,42 @@ final class FileSystemService
 	/**
 	 * Change the permissions of a file or directory.
 	 *
-	 * @param string $path WP-relative path of the file or directory.
-	 * @param int|string $mode Octal permission mode. Accepts mode like 0755, 755, '0755', '755'(will be converted to octal).
-	 * @param bool $recursive Whether to apply to subdirectories and files.
+	 * Modes are strings of three octal digits with an optional leading `0` (`'755'`, `'0644'`).
+	 * Anything else, including setuid/setgid/sticky bits (`'4755'`), is refused with 400
+	 * `invalid_permission` (the message echoes the input).
 	 *
-	 * @return FsItemData|WP_Error The updated file data when successful, WP_Error otherwise.
+	 * - Not recursive, or recursive on a file: the item gets `$mode` (falling back to `$dirMode`
+	 *   or `$fileMode` for its type); 400 `mode_required` if none applies.
+	 * - Recursive on a directory: the directory and every directory inside it get `$dirMode`
+	 *   (default `$mode`, then `FS_CHMOD_DIR`), every file gets `$fileMode` (default
+	 *   `FS_CHMOD_FILE`; never `$mode`, which would make files executable). Symlinks are skipped,
+	 *   never followed. Nothing is changed if any item in the tree is protected (403).
+	 *
+	 * Safety floor: unless `$force` is true, a mode that removes the owner's read permission from
+	 * a file (`0400`), or the owner's read or execute permission from a directory (`0500`), is
+	 * refused with 400 `unsafe_permission`, because it can lock the site (and PHP) out.
+	 *
+	 * @param string      $path      WP-relative path of the file or directory.
+	 * @param string|null $mode      Optional. Mode of the item itself. Default null.
+	 * @param bool        $recursive Optional. Whether to apply to everything inside a directory. Default false.
+	 * @param string|null $fileMode  Optional. Mode of files when recursive. Default null.
+	 * @param string|null $dirMode   Optional. Mode of directories when recursive. Default null.
+	 * @param bool        $force     Optional. Whether to skip the safety floor. Default false.
+	 *
+	 * @return FsItemData|WP_Error The item as read back from the filesystem, or WP_Error.
+	 *                             A recursive run that fails on some items returns 500
+	 *                             `chmod_failed` with `data['failed']` (WP-relative paths);
+	 *                             the items that were changed stay changed.
 	 */
-	public function chmod( string $path, int|string $mode, bool $recursive = false ): FsItemData|WP_Error
+	public function chmod(
+		string $path,
+		?string $mode = null,
+		bool $recursive = false,
+		?string $fileMode = null,
+		?string $dirMode = null,
+		bool $force = false,
+	): FsItemData|WP_Error
 	{
-		$denied = Capabilities::check( Capabilities::CHMOD );
-
-		if ( $denied instanceof WP_Error ) {
-			return $denied;
-		}
-
 		if ( $path === '' ) {
 			return new WP_Error(
 				code: 'invalid_path',
@@ -1677,10 +1699,35 @@ final class FileSystemService
 			);
 		}
 
+		/** @var array<string, int|null> $modes */
+		$modes = [];
+
+		foreach ( [ 'mode' => $mode, 'file_mode' => $fileMode, 'dir_mode' => $dirMode ] as $param => $raw ) {
+			$parsed = $raw === null ? null : $this->parseMode( $raw, $param );
+
+			if ( $parsed instanceof WP_Error ) {
+				return $parsed;
+			}
+
+			$modes[ $param ] = $parsed;
+		}
+
+		$denied = Capabilities::check( Capabilities::CHMOD );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
 		$path = $this->resolve( $path );
 
 		if ( $path instanceof WP_Error ) {
 			return $path;
+		}
+
+		$denied = $this->policy->checkModify( $path, includeContents: $recursive );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		if ( ! $this->wpfs->exists( $path ) ) {
@@ -1691,51 +1738,244 @@ final class FileSystemService
 			);
 		}
 
-		// Normalize permission mode to octal integer
-		if ( is_string( $mode ) ) {
-			// '0755' or '755' → 0755
-			$mode = octdec( $mode );
-		} elseif ( is_int( $mode ) ) {
-			if ( $mode <= 777 && $mode < 512 ) {
-				// 755 → 0755
-				$mode = octdec( (string) $mode );
+		$is_dir = $this->wpfs->is_dir( $path );
+
+		if ( ! $recursive || ! $is_dir ) {
+			$item_mode = $modes['mode'] ?? ( $is_dir ? $modes['dir_mode'] : $modes['file_mode'] );
+
+			if ( $item_mode === null ) {
+				return new WP_Error(
+					code: 'mode_required',
+					message: 'No permission mode provided.',
+					data: ['status' => 400]
+				);
 			}
+
+			$unsafe = $force ? null : $this->unsafeModeError( $item_mode, $is_dir );
+
+			if ( $unsafe !== null ) {
+				return $unsafe;
+			}
+
+			if ( ! $this->wpfs->chmod( $path, $item_mode, false ) ) {
+				return new WP_Error(
+					code: 'chmod_failed',
+					message: 'Failed to change permissions to ' . sprintf( '%04o', $item_mode ) . '.',
+					data: ['status' => 500]
+				);
+			}
+
+			return $this->buildItemData( $path );
 		}
 
-		// Validate range (0 to 07777)
-		if ( $mode < 0 || $mode > 0o7777 ) {
+		$dir_mode  = $modes['dir_mode'] ?? $modes['mode'] ?? FS_CHMOD_DIR;
+		$file_mode = $modes['file_mode'] ?? FS_CHMOD_FILE;
+
+		$unsafe = $force ? null : ( $this->unsafeModeError( $dir_mode, true ) ?? $this->unsafeModeError( $file_mode, false ) );
+
+		if ( $unsafe !== null ) {
+			return $unsafe;
+		}
+
+		$tree = $this->scanTree( $path );
+
+		if ( $tree === null ) {
 			return new WP_Error(
-				code: 'invalid_permission',
-				message: "Invalid permission value: $mode",
-				data: ['status' => 400]
+				code: 'chmod_failed',
+				message: 'Failed to list the directory.',
+				data: ['status' => 500]
 			);
 		}
 
-		$denied = $this->policy->checkModify( $path, includeContents: $recursive );
+		$denied = $this->checkTreeModify( $path, $tree );
 
 		if ( $denied instanceof WP_Error ) {
 			return $denied;
 		}
 
-		$result = $this->wpfs->chmod( $path, $mode, $recursive );
+		/** @var string[] $failed */
+		$failed = [];
 
-		if ( ! $result ) {
+		// Children first, so a directory keeps its current permissions while it's walked.
+		foreach ( array_reverse( $tree, true ) as $rel => $type ) {
+			if ( $type === 'l' ) {
+				continue; // chmod() follows symlinks: never change what a link points to.
+			}
+
+			$item = "$path/$rel";
+
+			if ( ! $this->wpfs->chmod( $item, $type === 'd' ? $dir_mode : $file_mode, false ) ) {
+				$failed[] = (string) $this->fsPathToWpPath( $item );
+			}
+		}
+
+		if ( ! $this->wpfs->chmod( $path, $dir_mode, false ) ) {
+			$failed[] = (string) $this->fsPathToWpPath( $path );
+		}
+
+		if ( $failed !== [] ) {
 			return new WP_Error(
 				code: 'chmod_failed',
-				message: 'Failed to change permissions to ' . sprintf( '%04o', $mode ) . '.',
+				message: 'Failed to change permissions of ' . count( $failed ) . ' item(s): '
+					. implode( ', ', array_slice( $failed, 0, 10 ) ) . ( count( $failed ) > 10 ? ', ...' : '' ) . '.',
+				data: ['status' => 500, 'failed' => $failed]
+			);
+		}
+
+		return $this->buildItemData( $path );
+	}
+
+	/**
+	 * Parse a client permission mode: three octal digits with an optional leading `0`.
+	 *
+	 * @param string $raw   The mode as sent.
+	 * @param string $param Param name, for the error message.
+	 *
+	 * @return int|WP_Error The mode (`0..0777`), or 400 `invalid_permission` echoing `$raw`.
+	 */
+	private function parseMode( string $raw, string $param ): int|WP_Error
+	{
+		if ( preg_match( '/^0?[0-7]{3}$/D', $raw ) !== 1 ) {
+			return new WP_Error(
+				code: 'invalid_permission',
+				message: "Invalid permission value for $param: \"$raw\". Use three octal digits with an optional leading 0 "
+					. '(e.g. "755" or "0644"). Setuid, setgid and sticky bits are not allowed.',
+				data: ['status' => 400]
+			);
+		}
+
+		return (int) octdec( $raw );
+	}
+
+	/**
+	 * The safety floor of `chmod()`: files keep owner read, directories owner read and execute.
+	 *
+	 * @return WP_Error|null 400 `unsafe_permission`, or null if `$mode` is fine.
+	 */
+	private function unsafeModeError( int $mode, bool $isDir ): ?WP_Error
+	{
+		$required = $isDir ? 0o500 : 0o400;
+
+		if ( ( $mode & $required ) === $required ) {
+			return null;
+		}
+
+		return new WP_Error(
+			code: 'unsafe_permission',
+			message: sprintf( '%04o', $mode ) . ' would remove the owner\'s read' . ( $isDir ? ' or execute' : '' )
+				. ' permission from ' . ( $isDir ? 'directories' : 'files' ) . ', which can lock the site out. Send force=true to apply it anyway.',
+			data: ['status' => 400]
+		);
+	}
+
+	/**
+	 * Response data of an item, read from the filesystem (never from what was requested).
+	 *
+	 * `size` is only reported for files (null for directories).
+	 *
+	 * @param string $absPath Resolved absolute path of an existing item.
+	 */
+	private function buildItemData( string $absPath ): FsItemData
+	{
+		clearstatcache( true, $absPath );
+
+		$is_dir      = $this->wpfs->is_dir( $absPath );
+		$file_permsn = @fileperms( $absPath );
+		$file_size   = $is_dir ? false : @filesize( $absPath );
+		$lastmodunix = @filemtime( $absPath );
+
+		return new FsItemData(
+			name: basename( $absPath ),
+			wppath: $this->fsPathToWpPath( $absPath ),
+			permsn: $file_permsn === false ? '' : substr( sprintf( '%o', $file_permsn ), -4 ),
+			size: $file_size === false ? null : $file_size,
+			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
+			type: $is_dir ? 'd' : 'f',
+		);
+	}
+
+	/**
+	 * Every item under a directory, parents before children.
+	 *
+	 * Symlinks are reported as `'l'` and never descended into, so callers can't be led outside
+	 * the tree (`dirlist()` reports a symlink to a directory as a directory).
+	 *
+	 * @param string $dir Resolved absolute directory.
+	 *
+	 * @return array<string, 'd'|'f'|'l'>|null Types keyed by path relative to `$dir`, or null if a
+	 *                                          directory couldn't be listed.
+	 */
+	private function scanTree( string $dir ): ?array
+	{
+		$list = $this->wpfs->dirlist( $dir, true, false );
+
+		if ( ! is_array( $list ) ) {
+			return null;
+		}
+
+		/** @var array<string, 'd'|'f'|'l'> $entries */
+		$entries = [];
+
+		foreach ( $list as $name => $info ) {
+			$name = (string) $name;
+			$abs  = "$dir/$name";
+
+			if ( is_link( $abs ) ) {
+				$entries[ $name ] = 'l';
+				continue;
+			}
+
+			if ( ( $info['type'] ?? 'f' ) !== 'd' ) {
+				$entries[ $name ] = 'f';
+				continue;
+			}
+
+			$entries[ $name ] = 'd';
+			$children         = $this->scanTree( $abs );
+
+			if ( $children === null ) {
+				return null;
+			}
+
+			foreach ( $children as $rel => $type ) {
+				$entries[ "$name/$rel" ] = $type;
+			}
+		}
+
+		return $entries;
+	}
+
+	/**
+	 * Policy check for changing every item under a directory (recursive chmod, delete, overwrite):
+	 * catches protected names anywhere in the tree (e.g. `.htaccess`), which
+	 * `PathPolicy::checkModify( includeContents: true )` doesn't scan for.
+	 *
+	 * @param string                          $dir  Resolved absolute directory.
+	 * @param array<string, 'd'|'f'|'l'>|null $tree Optional. `scanTree( $dir )`, if already done.
+	 *
+	 * @return true|WP_Error 403 `protected_path` (or 500 if the tree can't be listed).
+	 */
+	private function checkTreeModify( string $dir, ?array $tree = null ): true|WP_Error
+	{
+		$tree ??= $this->scanTree( $dir );
+
+		if ( $tree === null ) {
+			return new WP_Error(
+				code: 'list_failed',
+				message: 'Failed to list the directory.',
 				data: ['status' => 500]
 			);
 		}
 
-		// return sprintf( '%04o', $mode );
-		return new FsItemData(
-			name: basename( $path ),
-			wppath: $this->fsPathToWpPath( $path ),
-			permsn: sprintf( '%04o', $mode ),
-			size: null,
-			lastmodunix: null,
-			type: $this->wpfs->is_dir( $path ) ? 'd' : 'f',
-		);
+		foreach ( $tree as $rel => $_ ) {
+			$denied = $this->policy->checkModify( "$dir/$rel" );
+
+			if ( $denied instanceof WP_Error ) {
+				return $denied;
+			}
+		}
+
+		return true;
 	}
 
 	/**
