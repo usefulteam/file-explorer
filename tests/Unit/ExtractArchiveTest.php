@@ -306,22 +306,11 @@ final class ExtractArchiveTest extends TestCase
 	}
 
 	/**
-	 * @return array<string, array{0: array<string, string|null>|string, 1: string|null}>
+	 * Task 14: only the direct filesystem is supported (the FTP/SSH temp-copy path was removed),
+	 * so a non-direct filesystem can't even build the service. The endpoint-level 503 is covered
+	 * in `FilesystemAvailabilityTest`.
 	 */
-	public static function tempFileCases(): array
-	{
-		return [
-			'success'           => [ [ 'a.txt' => 'a' ], null ],
-			'unsafe entry'      => [ [ '../evil.txt' => 'evil' ], 'unsafe_archive_entry' ],
-			'not a zip'         => [ 'not a zip', 'zip_open_failed' ],
-		];
-	}
-
-	/**
-	 * @param array<string, string|null>|string $zip Entries, or raw file content.
-	 */
-	#[DataProvider( 'tempFileCases' )]
-	public function testTempFileIsRemovedForNonDirectFilesystems( array|string $zip, ?string $errorCode ): void
+	public function testNonDirectFilesystemIsRefused(): void
 	{
 		$wpfs = new class extends WP_Filesystem_Direct {
 			public function __construct()
@@ -331,33 +320,9 @@ final class ExtractArchiveTest extends TestCase
 			}
 		};
 
-		$temp_files = [];
+		$this->expectException( \InvalidArgumentException::class );
 
-		Functions\when( 'wp_tempnam' )->alias(
-			static function () use ( &$temp_files ): string {
-				$temp_files[] = $file = tempnam( FE_TESTS_RUN_DIR, 'zip' );
-				return $file;
-			}
-		);
-
-		if ( is_array( $zip ) ) {
-			$this->makeZip( 'wp-content/z.zip', $zip );
-		} else {
-			$this->makeTree( [ 'wp-content' => [ 'z.zip' => $zip ] ] );
-		}
-
-		$result = ( new FileSystemService( $wpfs ) )->extractArchive( '/wp-content/z.zip', '/wp-content/out' );
-
-		if ( $errorCode === null ) {
-			$this->assertInstanceOf( ExtractResultData::class, $result );
-			$this->assertSame( 'a', file_get_contents( ABSPATH . 'wp-content/out/a.txt' ) );
-		} else {
-			$this->assertInstanceOf( WP_Error::class, $result );
-			$this->assertSame( $errorCode, $result->get_error_code() );
-		}
-
-		$this->assertCount( 1, $temp_files );
-		$this->assertFileDoesNotExist( $temp_files[0] );
+		new FileSystemService( $wpfs );
 	}
 
 	/**

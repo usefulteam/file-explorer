@@ -37,4 +37,4 @@
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 8, task 14) Already done there: problem #4 (`FsItemData` no longer builds a service; uploads use `FileSystemService::resultItemData()`), and the controller is lazy (`fs()` builds the service with `FileSystemService::fromWordPress()` on first endpoint call; the constructor stores nothing heavy). Task 15 still has to add the "registering routes doesn't build the service" test and the list limits.

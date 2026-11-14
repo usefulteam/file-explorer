@@ -4,12 +4,12 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
-use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
-
 /**
  * DTO for item in the list returned by FileSystemController::list()
  *
- * This is a simplified & modified version of WpDirListItemData.
+ * This is a simplified & modified version of WpDirListItemData. Items built from the filesystem
+ * (uploads, archives, copy/move results...) come from `FileSystemService`; this class never
+ * touches the filesystem itself.
  *
  * @see /wp-content/plugins/file-explorer/modules/Fs/Dto/WpDirListItemData.php
  * @see /wp-content/plugins/file-explorer/api/Controllers/FileSystemController.php
@@ -100,36 +100,5 @@ final readonly class FsItemData
 					array_values( $data->files )
 				),
 		);
-	}
-
-	/**
-	 * Create FsItemData from an upload result, without exposing the absolute path of the file.
-	 *
-	 * @param WpUploadResultData     $data      The upload result (its `file` is an absolute path).
-	 * @param FileSystemService|null $fsService Optional. Service used to make `wppath` WP-relative.
-	 *                                          Default null (creates one).
-	 */
-	public static function fromWpUploadResultData( WpUploadResultData $data, ?FileSystemService $fsService = null ): self
-	{
-		$file_path   = wp_normalize_path( $data->file );
-		$wppath      = ( $fsService ?? new FileSystemService() )->fsPathToWpPath( $file_path );
-		$file_permsn = @fileperms( $file_path );
-		$file_size   = @filesize( $file_path );
-		$lastmodunix = @filemtime( $file_path );
-
-		return new self(
-			name: basename( $file_path ),
-			wppath: $wppath,
-			permsn: $file_permsn === false ? '' : substr( sprintf( '%o', $file_permsn ), -4 ),
-			size: $file_size === false ? null : $file_size,
-			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: 'f',
-			mime: $data->type === '' ? null : $data->type,
-		);
-	}
-
-	public static function fromArchiveResultData( ArchiveResultData $data, ?FileSystemService $fsService = null ): self
-	{
-		return self::fromWpUploadResultData( $data, $fsService );
 	}
 }

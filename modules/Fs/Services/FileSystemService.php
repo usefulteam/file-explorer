@@ -27,9 +27,23 @@ use ZipArchive;
  *
  * After resolving, operations that change or create something apply `PathPolicy` (protected
  * paths, blocked file types; 403 `protected_path` / `blocked_file_type`).
+ *
+ * **Requires the direct filesystem method** (`get_filesystem_method() === 'direct'`, e.g.
+ * `FS_METHOD=direct`). FTP / SSH transports are not supported: the sandbox (`realpath()`), symlink
+ * checks (`is_link()`), item stats, `ZipArchive` and `wp_handle_upload()` all work on local paths
+ * as the PHP user, so `$wpfs` must act on the same files as the same user. `$wpfs` is still used
+ * for its convenience methods (`dirlist`, `copy`, `move`, `mkdir`...); native PHP filesystem calls
+ * are deliberate and safe under that assumption. Build the service with `fromWordPress()`, which
+ * returns 503 `filesystem_unavailable` when direct access isn't available; the constructor refuses
+ * a non-direct `$wpfs`.
  */
 final class FileSystemService
 {
+	/**
+	 * Error code returned (503) when the direct filesystem method isn't available.
+	 */
+	public const FILESYSTEM_UNAVAILABLE = 'filesystem_unavailable';
+
 	private readonly WP_Filesystem_Base $wpfs;
 
 	/**
@@ -67,32 +81,73 @@ final class FileSystemService
 	private readonly \Closure $zipFactory;
 
 	/**
-	 * @param WP_Filesystem_Base|null      $wpfs       Optional. Filesystem implementation to use.
-	 *                                                 Default null (uses the global `$wp_filesystem`).
+	 * Build the service on the global `$wp_filesystem`, initialising it if needed.
+	 *
+	 * Loads `wp-admin/includes/file.php` and runs `WP_Filesystem()`, so call it only when the
+	 * service is actually used (never on `rest_api_init`).
+	 *
+	 * @return self|WP_Error 503 `filesystem_unavailable` unless the filesystem method is `direct`
+	 *                       and `WP_Filesystem()` initialised it without errors.
+	 */
+	public static function fromWordPress(): self|WP_Error
+	{
+		if ( ! function_exists( 'get_filesystem_method' ) || ! function_exists( 'WP_Filesystem' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+
+		if ( get_filesystem_method() !== 'direct' ) {
+			return self::unavailableError();
+		}
+
+		/** @var WP_Filesystem_Base|null $wp_filesystem */
+		global $wp_filesystem;
+
+		if ( ! ( $wp_filesystem instanceof WP_Filesystem_Base ) && WP_Filesystem() !== true ) {
+			return self::unavailableError();
+		}
+
+		if (
+			! ( $wp_filesystem instanceof WP_Filesystem_Base )
+			|| $wp_filesystem->method !== 'direct'
+			|| ( $wp_filesystem->errors instanceof WP_Error && $wp_filesystem->errors->has_errors() )
+		) {
+			return self::unavailableError();
+		}
+
+		return new self( $wp_filesystem );
+	}
+
+	/**
+	 * The 503 error returned when the direct filesystem method isn't available.
+	 */
+	public static function unavailableError(): WP_Error
+	{
+		return new WP_Error(
+			code: self::FILESYSTEM_UNAVAILABLE,
+			message: 'This plugin requires direct filesystem access (FS_METHOD=direct).',
+			data: ['status' => 503]
+		);
+	}
+
+	/**
+	 * @param WP_Filesystem_Base           $wpfs       Filesystem implementation to use; must be the
+	 *                                                 direct method (see the class docblock).
+	 *                                                 Use `fromWordPress()` for the global one.
 	 * @param string|null                  $basePath   Optional. Root directory of the sandbox.
 	 *                                                 Default null (uses `ABSPATH`).
 	 * @param (\Closure(): ZipArchive)|null $zipFactory Optional. @internal Test seam: creates the
 	 *                                                 `ZipArchive` that `archive()` writes with.
 	 *                                                 Default null (`new ZipArchive()`).
+	 *
+	 * @throws \InvalidArgumentException If `$wpfs` is not the direct method.
 	 */
-	public function __construct( ?WP_Filesystem_Base $wpfs = null, ?string $basePath = null, ?\Closure $zipFactory = null )
+	public function __construct( WP_Filesystem_Base $wpfs, ?string $basePath = null, ?\Closure $zipFactory = null )
 	{
-		$this->zipFactory = $zipFactory ?? static fn (): ZipArchive => new ZipArchive();
-
-		if ( $wpfs === null ) {
-			if ( ! function_exists( 'request_filesystem_credentials' ) ) {
-				require_once ABSPATH . 'wp-admin/includes/file.php';
-			}
-
-			/** @var WP_Filesystem_Base $wp_filesystem */
-			global $wp_filesystem;
-
-			if ( ! $wp_filesystem ) {
-				WP_Filesystem();
-			}
-
-			$wpfs = $wp_filesystem;
+		if ( $wpfs->method !== 'direct' ) {
+			throw new \InvalidArgumentException( 'FileSystemService requires the direct filesystem method, got "' . $wpfs->method . '".' );
 		}
+
+		$this->zipFactory = $zipFactory ?? static fn (): ZipArchive => new ZipArchive();
 
 		$this->wpfs = $wpfs;
 
@@ -1356,7 +1411,7 @@ final class FileSystemService
 	 * `ZipArchive::addFile()`, which streams them from disk when the archive is closed.
 	 * A partial archive is removed on failure.
 	 *
-	 * Note: `ZipArchive` always works on the local filesystem, whatever the `WP_Filesystem` method.
+	 * `ZipArchive` works on local paths (direct filesystem only; see the class docblock).
 	 *
 	 * @param array<string, string|null> $entries From `planArchive()`.
 	 */
@@ -1521,50 +1576,21 @@ final class FileSystemService
 			);
 		}
 
-		/*
-		 * The direct filesystem reads the zip in place. Other transports (FTP, SSH) may not expose
-		 * it as a local file, so it's copied to a local temp file first and always removed after.
-		 */
-		$tmp = null;
+		// Direct filesystem only (see the class docblock): the zip is read in place.
+		$zip = new ZipArchive();
+
+		if ( $zip->open( $zipPath, ZipArchive::RDONLY ) !== true ) {
+			return new WP_Error(
+				code: 'zip_open_failed',
+				message: 'Failed to open ZIP file.',
+				data: ['status' => 422]
+			);
+		}
 
 		try {
-			$local_zip = $zipPath;
-
-			if ( $this->wpfs->method !== 'direct' ) {
-				$tmp     = wp_tempnam( basename( $zipPath ) );
-				$content = $this->wpfs->get_contents( $zipPath );
-
-				if ( $content === false || file_put_contents( $tmp, $content ) === false ) {
-					return new WP_Error(
-						code: 'extract_failed',
-						message: 'Failed to copy ZIP to temp.',
-						data: ['status' => 500]
-					);
-				}
-
-				unset( $content );
-				$local_zip = $tmp;
-			}
-
-			$zip = new ZipArchive();
-
-			if ( $zip->open( $local_zip, ZipArchive::RDONLY ) !== true ) {
-				return new WP_Error(
-					code: 'zip_open_failed',
-					message: 'Failed to open ZIP file.',
-					data: ['status' => 422]
-				);
-			}
-
-			try {
-				return $this->extractOpenedZip( $zip, $destination, $overwrite );
-			} finally {
-				$zip->close();
-			}
+			return $this->extractOpenedZip( $zip, $destination, $overwrite );
 		} finally {
-			if ( $tmp !== null && file_exists( $tmp ) ) {
-				unlink( $tmp );
-			}
+			$zip->close();
 		}
 	}
 
@@ -1997,7 +2023,7 @@ final class FileSystemService
 	}
 
 	/**
-	 * Write one zip entry to `$path`. Streams on the direct filesystem; reads it into memory otherwise.
+	 * Write one zip entry to `$path`, streamed from the archive (direct filesystem only).
 	 *
 	 * The entry is read up to its declared size plus one byte, so a lying header can't make it
 	 * write more than was checked against the limits. A partial file is removed.
@@ -2011,34 +2037,25 @@ final class FileSystemService
 			return false;
 		}
 
-		if ( $this->wpfs->method === 'direct' ) {
-			$in = $zip->getStreamIndex( $index );
+		$in = $zip->getStreamIndex( $index );
 
-			if ( $in === false ) {
-				return false;
-			}
-
-			$out = @fopen( $path, 'wb' );
-
-			if ( $out === false ) {
-				fclose( $in );
-				return false;
-			}
-
-			$written = stream_copy_to_stream( $in, $out, $size + 1 );
-
-			fclose( $in );
-			fclose( $out );
-
-			$ok = $written === $size;
-		} else {
-			$content = $zip->getFromIndex( $index, $size + 1 );
-			$ok      = is_string( $content )
-				&& strlen( $content ) === $size
-				&& $this->wpfs->put_contents( $path, $content, FS_CHMOD_FILE );
+		if ( $in === false ) {
+			return false;
 		}
 
-		if ( ! $ok ) {
+		$out = @fopen( $path, 'wb' );
+
+		if ( $out === false ) {
+			fclose( $in );
+			return false;
+		}
+
+		$written = stream_copy_to_stream( $in, $out, $size + 1 );
+
+		fclose( $in );
+		fclose( $out );
+
+		if ( $written !== $size ) {
 			if ( $this->wpfs->is_file( $path ) ) {
 				$this->wpfs->delete( $path );
 			}
@@ -2545,10 +2562,13 @@ final class FileSystemService
 	 *
 	 * `size` is only reported for files (null for directories).
 	 *
-	 * @param string $absPath Resolved absolute path of an existing item.
+	 * @param string      $absPath Resolved absolute path of an existing item.
+	 * @param string|null $mime    Optional. Mime type to report, when known. Default null.
 	 */
-	private function buildItemData( string $absPath ): FsItemData
+	private function buildItemData( string $absPath, ?string $mime = null ): FsItemData
 	{
+		$absPath = wp_normalize_path( $absPath );
+
 		clearstatcache( true, $absPath );
 
 		$is_dir      = $this->wpfs->is_dir( $absPath );
@@ -2563,7 +2583,19 @@ final class FileSystemService
 			size: $file_size === false ? null : $file_size,
 			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
 			type: $is_dir ? 'd' : 'f',
+			mime: $mime === '' ? null : $mime,
 		);
+	}
+
+	/**
+	 * Response data of an uploaded file or a created archive, without its absolute path
+	 * (`wppath` is WP-relative, or null if the file is outside the root).
+	 *
+	 * @param WpUploadResultData $result Result of `upload()` / `uploadMultiple()` / `archive()`.
+	 */
+	public function resultItemData( WpUploadResultData $result ): FsItemData
+	{
+		return $this->buildItemData( $result->file, $result->type );
 	}
 
 	/**

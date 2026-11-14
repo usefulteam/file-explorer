@@ -4,7 +4,6 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
-use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
 
 /**
@@ -33,11 +32,11 @@ final readonly class UploadItemResultData
 	}
 
 	/**
-	 * @param string                        $name      Original (client) file name.
-	 * @param WpUploadResultData|WP_Error   $result    The service result for this file.
-	 * @param FileSystemService|null        $fsService Optional. Service used to make paths WP-relative. Default null.
+	 * @param string              $name   Original (client) file name.
+	 * @param FsItemData|WP_Error $result The uploaded item (from `FileSystemService::resultItemData()`,
+	 *                                    never exposing an absolute path), or the error for this file.
 	 */
-	public static function fromResult( string $name, WpUploadResultData|WP_Error $result, ?FileSystemService $fsService = null ): self
+	public static function fromResult( string $name, FsItemData|WP_Error $result ): self
 	{
 		if ( $result instanceof WP_Error ) {
 			return new self(
@@ -51,8 +50,7 @@ final readonly class UploadItemResultData
 		return new self(
 			name: $name,
 			success: true,
-			// Never expose the absolute path of the uploaded file.
-			data: FsItemData::fromWpUploadResultData( $result, $fsService ),
+			data: $result,
 		);
 	}
 }

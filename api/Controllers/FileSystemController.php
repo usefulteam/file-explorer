@@ -31,17 +31,64 @@ use WP_REST_Response;
  * the WordPress root (`ABSPATH`), control characters and symlink escapes.
  *
  * This controller only type-checks request params; it never rewrites paths.
+ *
+ * Constructing it is cheap (routes are registered on every REST request): the service, which
+ * loads `wp-admin/includes/file.php` and initialises `WP_Filesystem`, is only built when an
+ * endpoint runs. Without direct filesystem access, every endpoint returns 503
+ * `filesystem_unavailable`.
  */
 final class FileSystemController extends BaseController
 {
-	private FileSystemService $fsService;
+	private ?FileSystemService $fsService;
 
 	/**
-	 * @param FileSystemService|null $fsService Optional. Default null (creates one on the global `$wp_filesystem`).
+	 * Why the service couldn't be built, once `fs()` failed.
+	 */
+	private ?WP_Error $fsError = null;
+
+	/**
+	 * @param FileSystemService|null $fsService Optional. Default null (built on first use with
+	 *                                          `FileSystemService::fromWordPress()`).
 	 */
 	public function __construct( ?FileSystemService $fsService = null )
 	{
-		$this->fsService = $fsService ?? new FileSystemService();
+		$this->fsService = $fsService;
+	}
+
+	/**
+	 * The filesystem service, built on first use.
+	 *
+	 * @return FileSystemService|WP_Error 503 `filesystem_unavailable` without direct filesystem access.
+	 */
+	private function fs(): FileSystemService|WP_Error
+	{
+		if ( $this->fsService === null && $this->fsError === null ) {
+			$service = FileSystemService::fromWordPress();
+
+			if ( $service instanceof WP_Error ) {
+				$this->fsError = $service;
+			} else {
+				$this->fsService = $service;
+			}
+		}
+
+		return $this->fsService ?? $this->fsError ?? FileSystemService::unavailableError();
+	}
+
+	/**
+	 * Response of an endpoint whose service couldn't be built (see `fs()`).
+	 *
+	 * @return WP_REST_Response<BaseResponse>
+	 */
+	private function unavailableResponse( WP_Error $error ): WP_REST_Response
+	{
+		return new WP_REST_Response(
+			new BaseResponse(
+				success: false,
+				message: $error->get_error_message(),
+			),
+			$this->wpErrorToHttpStatus( $error ),
+		);
 	}
 
 	/**
@@ -87,15 +134,21 @@ final class FileSystemController extends BaseController
 		$include_hidden = rest_sanitize_boolean( $request->get_param( 'include_hidden' ) );
 		$recursive      = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 
-		$result = $this->fsService->list(
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->list(
 			path: $path,
 			includeHidden: $include_hidden,
 			recursive: $recursive,
 		);
 
 		// WP-relative path of the listed directory, used to build `wppath` (never an absolute path).
-		$listed_dir = $result instanceof WP_Error ? null : $this->fsService->resolve( $path );
-		$listed_dir = is_string( $listed_dir ) ? $this->fsService->fsPathToWpPath( $listed_dir ) : null;
+		$listed_dir = $result instanceof WP_Error ? null : $fs->resolve( $path );
+		$listed_dir = is_string( $listed_dir ) ? $fs->fsPathToWpPath( $listed_dir ) : null;
 
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
@@ -128,7 +181,13 @@ final class FileSystemController extends BaseController
 		// Passed as sent: the service refuses separators before sanitizing the name.
 		$new_name    = $this->pathParam( $request, 'new_name' ) ?? '';
 
-		$result = $this->fsService->rename( $source_path, $new_name );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->rename( $source_path, $new_name );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(
@@ -152,7 +211,13 @@ final class FileSystemController extends BaseController
 		$path      = $this->pathParam( $request, 'path' ) ?? '';
 		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 
-		$result = $this->fsService->delete( $path, $recursive );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->delete( $path, $recursive );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(
@@ -176,7 +241,13 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
-		$result = $this->fsService->copy(
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->copy(
 			source: $source,
 			destination: $destination,
 			overwrite: $overwrite,
@@ -206,7 +277,13 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
-		$result = $this->fsService->move(
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->move(
 			source: $source,
 			destination: $destination,
 			overwrite: $overwrite,
@@ -242,7 +319,13 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' );
 		$destination = $destination === '' ? null : $destination;
 
-		$result = $this->fsService->upload( $file, $destination );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->upload( $file, $destination );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(
@@ -252,7 +335,7 @@ final class FileSystemController extends BaseController
 				data: $result instanceof WP_Error
 					? null
 					// Prevent exposing full path of the uploaded file.
-					: FsItemData::fromWpUploadResultData( $result, $this->fsService ),
+					: $fs->resultItemData( $result ),
 			),
 			$status,
 		);
@@ -276,7 +359,13 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' );
 		$destination = $destination === '' ? null : $destination;
 
-		$result = $this->fsService->uploadMultiple( $files, $destination );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->uploadMultiple( $files, $destination );
 
 		if ( $result instanceof WP_Error ) {
 			return new WP_REST_Response(
@@ -296,7 +385,11 @@ final class FileSystemController extends BaseController
 		$errors = [];
 
 		foreach ( array_values( $result ) as $i => $item ) {
-			$items[] = UploadItemResultData::fromResult( (string) ( $names[ $i ] ?? '' ), $item, $this->fsService );
+			$items[] = UploadItemResultData::fromResult(
+				(string) ( $names[ $i ] ?? '' ),
+				// Never expose the absolute path of the uploaded file.
+				$item instanceof WP_Error ? $item : $fs->resultItemData( $item ),
+			);
 
 			if ( $item instanceof WP_Error ) {
 				$errors[] = $item;
@@ -367,7 +460,13 @@ final class FileSystemController extends BaseController
 
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 
-		$result = $this->fsService->archive( $paths, $destination );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->archive( $paths, $destination );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(
@@ -375,7 +474,7 @@ final class FileSystemController extends BaseController
 				success: ! ( $result instanceof WP_Error ),
 				message: $result instanceof WP_Error ? $result->get_error_message() : 'Files archived successfully.',
 				// Prevent exposing full path of the archive.
-				data: $result instanceof WP_Error ? null : FsItemData::fromArchiveResultData( $result, $this->fsService ),
+				data: $result instanceof WP_Error ? null : $fs->resultItemData( $result ),
 			),
 			$status,
 		);
@@ -393,7 +492,13 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' ) ?? '';
 		$overwrite   = rest_sanitize_boolean( $request->get_param( 'overwrite' ) );
 
-		$result = $this->fsService->extractArchive( $zip_path, $destination, $overwrite );
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->extractArchive( $zip_path, $destination, $overwrite );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(
@@ -418,8 +523,14 @@ final class FileSystemController extends BaseController
 		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 		$force     = rest_sanitize_boolean( $request->get_param( 'force' ) );
 
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
 		// Modes are passed as sent; the service validates them and echoes invalid ones.
-		$result = $this->fsService->chmod(
+		$result = $fs->chmod(
 			path: $path,
 			mode: $this->modeParam( $request, 'mode' ),
 			recursive: $recursive,
