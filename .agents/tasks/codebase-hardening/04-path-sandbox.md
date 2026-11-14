@@ -94,4 +94,6 @@ Behaviour has to be consistent and documented.
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 2, task 02) **The allowed root itself is never `realpath()`ed.** `__construct()` builds `basePath` from `wp_normalize_path( ABSPATH )`, but `pathAllowed()` and `wpPathToFsPath()` compare against `realpath()` results. If `ABSPATH` contains a symlink (common on managed hosts, e.g. `/var/www/current -> releases/123`) or, on Windows, an 8.3 short name (`C:\Users\BAGUSJ~1\...`, which PHP's `realpath()` expands), every existing path is wrongly rejected. The test harness avoids this by `realpath()`ing the temp dir before defining `ABSPATH`. When you canonicalise, canonicalise the root the same way you canonicalise candidates. To reproduce it in a test, pass a non-canonical `$basePath` to the constructor.
+- (Batch 2, task 02) `FileSystemService::__construct()` now takes optional `?WP_Filesystem_Base $wpfs = null, ?string $basePath = null` (production defaults unchanged). Use `$basePath` to test the sandbox against a root other than `ABSPATH`, e.g. a sibling-prefix directory (`/wp` vs `/wp-evil`).
+- (Batch 2, task 02) The `wp_normalize_path` stub in `tests/stubs/wp-functions.php` is a verbatim copy of core: it does **not** resolve `..`. Don't change the stub to make a sandbox test pass.

@@ -1,3 +1,20 @@
+## Development
+
+`vendor/` is not committed. After cloning, run `composer install` (PHP ≥ 8.3) before loading the plugin; the exact dependency versions are pinned in `composer.lock`. Release builds must use `composer install --no-dev` so the test tooling isn't shipped.
+
+### Running tests
+
+```bash
+composer test
+```
+
+The unit tests use PHPUnit and [Brain Monkey](https://giuseppe-mazzapica.gitbook.io/brain-monkey) and need no WordPress install or database:
+
+- `tests/bootstrap.php` points `ABSPATH` at a per-run directory under the system temp dir (`fe-tests-<pid>/wp/`) and deletes it when the run ends.
+- `tests/stubs/` holds small copies of the WordPress functions and classes the plugin uses (`wp_normalize_path`, `WP_Error`, a native-PHP `WP_Filesystem_Direct`, …).
+- Functions that depend on the current user or site (e.g. `current_user_can`) are mocked per test with `Brain\Monkey\Functions\when()`.
+- Extend `Usefulteam\FileExplorer\Tests\Unit\TestCase`, which wires up Brain Monkey, empties `ABSPATH` around every test and offers `makeTree()` for creating fixture files.
+
 ## Authentication
 
 The plugin has no token (Bearer/JWT) authentication of its own. Every endpoint requires an authenticated WordPress user, using one of:

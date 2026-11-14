@@ -32,20 +32,30 @@ final class FileSystemService
 
 	private ?string $uploadDir = null;
 
-	public function __construct()
+	/**
+	 * @param WP_Filesystem_Base|null $wpfs     Optional. Filesystem implementation to use.
+	 *                                          Default null (uses the global `$wp_filesystem`).
+	 * @param string|null             $basePath Optional. Root directory of the sandbox.
+	 *                                          Default null (uses `ABSPATH`).
+	 */
+	public function __construct( ?WP_Filesystem_Base $wpfs = null, ?string $basePath = null )
 	{
-		if ( ! function_exists( 'request_filesystem_credentials' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
+		if ( $wpfs === null ) {
+			if ( ! function_exists( 'request_filesystem_credentials' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/file.php';
+			}
+
+			/** @var WP_Filesystem_Base $wp_filesystem */
+			global $wp_filesystem;
+
+			if ( ! $wp_filesystem ) {
+				WP_Filesystem();
+			}
+
+			$wpfs = $wp_filesystem;
 		}
 
-		/** @var WP_Filesystem_Base $wp_filesystem */
-		global $wp_filesystem;
-
-		if ( ! $wp_filesystem ) {
-			WP_Filesystem();
-		}
-	
-		$this->wpfs = $wp_filesystem;
+		$this->wpfs = $wpfs;
 
 		/**
 		 * We don't need to call realpath here because:
@@ -54,7 +64,7 @@ final class FileSystemService
 		 * - wp_normalize_path() is sufficient to standardize directory separators across platforms.
 		 * - realpath() requires the path to exist and can return false if it doesn't, causing unnecessary errors.
 		 */
-		$this->basePath = rtrim( wp_normalize_path( ABSPATH ), '/' );
+		$this->basePath = rtrim( wp_normalize_path( $basePath ?? ABSPATH ), '/' );
 
 		// For now, $this->basePath is the allowed path (not changeable for now).
 		$this->allowedPath = $this->basePath;

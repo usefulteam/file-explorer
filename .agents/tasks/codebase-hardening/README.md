@@ -21,9 +21,11 @@ Each task file in this directory is **self-contained** and sized for **one agent
   - `api/Controllers/FileSystemController.php`: converts request params to absolute paths and calls the service.
   - `modules/Fs/Services/FileSystemService.php`: all filesystem logic and the path sandbox.
   - `modules/Fs/Dto/*`, `modules/Fs/Response/*`, `modules/Base/*`: readonly DTOs and response envelopes.
-  - `vendor/`: committed Composer dependencies. **Never edit this by hand.**
+  - `vendor/`: Composer dependencies (untracked since task 02; run `composer install`). **Never edit this by hand.**
 - **Conventions:** follow the existing style. That means `declare( strict_types=1 );`, tabs, WordPress-style spaces inside parentheses, named arguments, `final readonly` DTOs, and services returning `Result|WP_Error` with `data: ['status' => <http code>]`.
 - **Environment:** PHP 8.4 CLI and Composer are installed locally. WordPress is **not**, so WP functions can only be exercised through the test harness from task 02 (Brain Monkey or stubs) or a real WP site provided by the user.
+- **Tests:** a PHPUnit + Brain Monkey harness exists (task 02). Run `composer test`. Put tests in `tests/Unit/`, extend `Usefulteam\FileExplorer\Tests\Unit\TestCase` (gives an empty `ABSPATH` temp dir per test plus `makeTree()`), mock `current_user_can` etc. with `Brain\Monkey\Functions\when()`, and construct the service as `new FileSystemService( $GLOBALS['wp_filesystem'] )`. WP stubs live in `tests/stubs/`.
+- **Dependencies:** `vendor/` is **not** committed (it's in `.gitignore`). Run `composer install` after cloning. On Windows, Composer's `.bat` wrapper eats `^` in PowerShell, so write constraints as `~X.Y` on the command line (or edit `composer.json` directly).
 - **Security stance:** this plugin gives write access to the whole WP install. Treat every path, file name and archive entry from a client as hostile, even when it comes from an administrator.
 
 ## Tasks
@@ -31,7 +33,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | ID | Task | Priority | Depends on | Status |
 |----|------|----------|------------|--------|
 | 01 | [Bootstrap the plugin so it actually loads](01-bootstrap-plugin.md) | P0 blocker | none | done |
-| 02 | [Add a unit-test harness](02-test-harness.md) | P0 enabler | 01 | todo |
+| 02 | [Add a unit-test harness](02-test-harness.md) | P0 enabler | 01 | done |
 | 03 | [Fix REST route registration (`?action=` routes are unreachable)](03-fix-rest-routes.md) | P0 blocker | 01 | done |
 | 04 | [Canonical path resolver and sandbox (path traversal)](04-path-sandbox.md) | P0 security | 02 | todo |
 | 05 | [Harden archive extraction (Zip Slip, zip bombs, wrong metadata)](05-zip-extraction.md) | P0 security | 04 | todo |

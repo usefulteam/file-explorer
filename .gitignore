@@ -1,0 +1,16 @@
+# Composer dependencies: run `composer install` (versions are pinned in composer.lock).
+# Release builds run `composer install --no-dev` separately.
+/vendor/
+
+# PHPUnit
+/.phpunit.cache/
+/.phpunit.result.cache
+/tests/tmp/
+
+# IDEs and OS files
+/.idea/
+/.vscode/
+/.fleet/
+*.swp
+.DS_Store
+Thumbs.db

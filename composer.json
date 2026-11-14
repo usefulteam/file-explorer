@@ -11,6 +11,11 @@
             "Usefulteam\\FileExplorer\\Modules\\": "modules/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Usefulteam\\FileExplorer\\Tests\\": "tests/"
+        }
+    },
     "authors": [
         {
             "name": "Bagus",
@@ -18,5 +23,12 @@
         }
     ],
     "minimum-stability": "stable",
-    "require": {}
+    "require": {},
+    "require-dev": {
+        "phpunit/phpunit": "^12.0",
+        "brain/monkey": "^2.6"
+    },
+    "scripts": {
+        "test": "phpunit"
+    }
 }

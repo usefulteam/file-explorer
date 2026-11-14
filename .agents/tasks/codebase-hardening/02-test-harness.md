@@ -46,4 +46,6 @@ The repo has no tests, and the local machine has PHP 8.4 and Composer but **no W
 
 ## Notes from previous sessions
 
-_(none yet)_
+- (Batch 2) Done. The user chose to **untrack `vendor/`**: `composer.lock` pins the versions, and releases are built by a separate script that runs `composer install --no-dev`. `vendor/` is now in `.gitignore`.
+- (Batch 2) Installed PHPUnit 12.5 and Brain Monkey 2.7. `yoast/phpunit-polyfills` was skipped because it isn't needed with PHPUnit 12 and no WP test suite.
+- (Batch 2) Brain Monkey already defines `trailingslashit`, `untrailingslashit`, `absint` and `is_wp_error` (guarded). Our stubs are guarded too, and the Composer autoloader loads first, so Brain Monkey's versions win. They match core.
