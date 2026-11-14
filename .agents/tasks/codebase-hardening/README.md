@@ -60,7 +60,7 @@ Tasks are grouped so each session stays focused and fits in one context window. 
 | 3 | 04 | Path sandbox (critical; on its own on purpose) | done |
 | 4 | 05, 10 | Zip extraction, path leaks | done |
 | 5 | 06, 07 | Capabilities, protected paths | done |
-| 6 | 08, 11 | chmod; copy, move and delete | todo |
+| 6 | 08, 11 | chmod; copy, move and delete | done |
 | 7 | 12, 13 | Uploads, archive creation | todo |
 | 8 | 14, 15 | Filesystem layer, performance | todo |
 | 9 | 16 | Cleanup and docs | todo |
