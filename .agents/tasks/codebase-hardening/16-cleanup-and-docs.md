@@ -1,0 +1,57 @@
+# Task 16: Dead code, docblocks, Composer and README cleanup
+
+- **Priority:** P3 hygiene
+- **Depends on:** all other tasks (run last; earlier tasks may already have removed or used some items). Before deleting anything, `grep` to confirm it's still unused.
+- **Files:** the whole non-vendor tree, plus the project root `README.md`
+
+## Items
+
+### Broken or dead code
+
+1. **`modules/Base/Utils/TypeUtil.php` is broken and unused.**
+   - `public static function toBool( $c ) { return self::instance()->toBool( $c ); }` calls **itself** (the static method), not `_toBool`, so it recurses forever. The same goes for `toBoolOrNull`.
+   - `private static self $_instance;` is an uninitialised typed static, so `!self::$_instance` throws "must not be accessed before initialization".
+   - `rest_sanitize_boolean` already covers its purpose. **Delete the class.**
+2. Unused methods in `FileSystemService`: `ensureDirectory()`, `getFileNameWithoutExt()`, and `wpPathToFsPath()` (if task 04 replaced it). Unused in the controller: `none()` (task 03 may have removed it).
+3. Unused classes (confirm each with grep): `ArchiveResponse`, `ChmodResponse`, `UploadResponse`, `FsResultData`, `WpUploadMultipleResponse` (task 12 may have merged it).
+4. Empty hooks in `App` (`handleActivationHook`, `handleOnInit`): keep them only if they'll be used soon; otherwise remove them and their `add_action` calls. Don't remove the activation hook registration if task 01 gave it a purpose.
+5. `ApiRoutes` is `final readonly class` and also marks promoted properties `private readonly`. That's redundant (legal, but noisy), so drop the inner `readonly`.
+
+### Docblocks that are wrong
+
+6. `FileSystemService::copy()` says `@return FsResultData|WP_Error`; it returns `FsItemData`.
+7. `FileSystemService::list()` says "`$includeHidden` … Default true". Check this against the route default and make them consistent.
+8. `ChmodResponse` uses `@param string? $data`, which is invalid syntax (`?string`).
+9. `FsItemData` docblock: the `$type` description must match the vocabulary decided in task 10.
+10. The `@see /wp-content/plugins/file-explorer/...` references in DTO docblocks are absolute install paths. Make them repo-relative.
+11. Typos: "suppot" (ApiRoutes), "loeading" and "pf path" (service), "for to manage" (plugin header description), "my-arcive" (README).
+
+### Composer and repo
+
+12. If task 01 didn't already: `"type": "wordpress-plugin"`, stable dependencies, `composer validate` passes.
+13. Add a `.gitattributes` `export-ignore` for `/tests`, `/.agents`, `phpunit.xml.dist` and the like, so release zips (`git archive`) stay clean.
+14. Consider PHPStan (level 6+) with `szepeviktor/phpstan-wordpress`, plus PHPCS with WPCS tuned to the existing style. **Ask the user before adding them.** If approved, add them as dev dependencies and fix what they report, or add a baseline.
+
+### README (project root)
+
+15. JSON examples contain trailing commas and a missing comma between objects (the List Files example). Make every example valid JSON.
+16. Examples must match the final API: routes (task 03), auth (task 09: Application Passwords, not Bearer), `type` vocabulary (task 10), upload error shape (task 12), delete `recursive` (task 11), chmod params (task 08), list depth and truncation (task 15), permissions and `DISALLOW_FILE_MODS` (task 06), protected paths (task 07), extract limits and overwrite (task 05).
+17. The batch-upload "Failed response example (500)" shows `"success": true`; fix it to match task 12.
+18. The upload cURL examples mix `-F` with `-d '{json}'`, which doesn't work (multipart and JSON bodies can't be combined). Use `-F "destination=/wp-content/assets-dir"`.
+19. Add a short intro section: what the plugin does, requirements (PHP 8.3, WP 6.8, direct filesystem; see task 14), install, a security warning, and how to run tests.
+
+## Acceptance criteria
+
+- [ ] `grep -rn "TypeUtil\|ensureDirectory\|getFileNameWithoutExt" --include=*.php . --exclude-dir=vendor` returns nothing.
+- [ ] Every JSON block in the README parses. Check with a short script that extracts the ```json fences and runs `json_decode` on each.
+- [ ] `composer validate` and `composer test` pass.
+- [ ] `php -l` passes for every non-vendor PHP file.
+
+## Verification
+
+- `composer test`
+- `Get-ChildItem -Recurse -Filter *.php -Exclude vendor | % { php -l $_ }` (exclude `vendor/` properly).
+
+## Notes from previous sessions
+
+_(none yet)_

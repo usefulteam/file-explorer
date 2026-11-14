@@ -1,0 +1,49 @@
+# Task 11: Fix copy / move / delete correctness
+
+- **Priority:** P1 bug
+- **Depends on:** 04 (resolver; don't reintroduce `pathAllowed`)
+- **Files:** `modules/Fs/Services/FileSystemService.php` (`copy`, `move`, `delete`, `rename`), `api/ApiRoutes.php` (delete args, if a `recursive` param is added), project root `README.md` (copy/move/delete sections)
+
+## Problems
+
+1. **Failures are reported as success.** In `copy()` and `move()`:
+
+   ```php
+   if ( ! $success ) {
+       new WP_Error( code: 'copy_failed', ... );   // missing `return`
+   }
+   ```
+
+   Execution continues, `fileperms()`, `filesize()` and `filemtime()` run on a path that doesn't exist (PHP warnings), and the API returns 200 "copied successfully" with null fields.
+2. **`overwrite` does nothing.** Both methods return 409 `target_exists` when the destination exists, **before** passing `$overwrite` to `wpfs->copy` / `wpfs->move`. So `overwrite=true` never has any effect, although the route and README advertise it.
+3. **Copying a directory always fails.** `WP_Filesystem_Direct::copy()` uses PHP `copy()`, which only handles files. The README documents directory copy. Use WP core `copy_dir( $from, $to )` from `wp-admin/includes/file.php` for directories (it creates `$to` first if needed, recurses, and works through `$wp_filesystem`).
+4. **Copying or moving a directory into itself.** `/a` → `/a/b` must be rejected with a 400 before attempting it; for copy it would recurse forever.
+5. **`move()` handles input inconsistently.** It never calls `wp_normalize_path`, and it runs `pathAllowed` before the empty checks. Task 04 should already route this through the resolver; make sure the order is validate → resolve → authorise → exists → act.
+6. **`delete()` can't delete non-empty directories** because it hard-codes `recursive: false`, but the README says "Delete a directory". Decide and document:
+   - **Recommended:** add a `recursive` boolean param (default `false`). With `false` on a non-empty directory, return 409 `directory_not_empty`, not a generic 500.
+   - Refuse to delete the sandbox root itself (`/` or `''`) with a 400, regardless of `recursive`.
+7. **Duplicated response building.** `rename`, `copy` and `move` (and `chmod`, task 08) all repeat the same 10-line `fileperms`/`filesize`/`filemtime` → `FsItemData` block. Extract `private function buildItemData( string $absPath ): FsItemData` that calls `clearstatcache( true, $absPath )`, uses the `type` vocabulary chosen in task 10, and reports size only for files (`null` for directories). If task 08 already added it, reuse it.
+8. **`rename()` and the `new_name` value.** `sanitize_file_name()` can return an empty or changed name (e.g. `'..'` → `''`). After sanitising, if the result is empty, return a 400. If it differs from the input, either reject it or proceed and make sure the response shows the final name. Pick one and document it. Also reject names containing `/` or `\` before sanitising.
+
+## Out of scope
+
+- Protected paths and blocked extensions (task 07).
+- Making non-direct filesystems consistent (task 14).
+
+## Acceptance criteria (unit tests)
+
+- [ ] A forced copy or move failure (e.g. a read-only destination directory, or a mocked `wpfs`) returns 500 `copy_failed` / `move_failed`.
+- [ ] `overwrite=false` with an existing destination → 409. `overwrite=true` replaces it, both for a file and for a directory.
+- [ ] Copying a directory tree works, and the contents match.
+- [ ] Copying or moving `/a` into `/a/sub` → 400.
+- [ ] Deleting a non-empty directory without `recursive` → 409. With `recursive=true` it's deleted. Deleting `/` → 400.
+- [ ] Renaming to `..` → 400.
+- [ ] There's no duplicated stat block. `buildItemData` is used by rename, copy and move (and chmod if task 08 is done).
+
+## Verification
+
+- `composer test`
+
+## Notes from previous sessions
+
+_(none yet)_
