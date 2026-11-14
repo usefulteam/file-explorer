@@ -38,3 +38,4 @@
 ## Notes from previous sessions
 
 - (Batch 8, task 14) Already done there: problem #4 (`FsItemData` no longer builds a service; uploads use `FileSystemService::resultItemData()`), and the controller is lazy (`fs()` builds the service with `FileSystemService::fromWordPress()` on first endpoint call; the constructor stores nothing heavy). Task 15 still has to add the "registering routes doesn't build the service" test and the list limits.
+- (Batch 8, task 15, done) `list()` now returns `DirListResultData` (`items`, `truncated`) and takes `?int $depth`. It walks breadth-first with non-recursive `dirlist()` calls (`walkList()` / `listLevel()` / `assembleList()`), sorts each level, never descends into symlinks, and stops at the cap (so shallow entries win). `DirListResponse` has `truncated`; the `/files` GET route has a `depth` integer arg. Optional pagination was **not** done. Tests: `tests/Unit/ListPerformanceTest.php`.

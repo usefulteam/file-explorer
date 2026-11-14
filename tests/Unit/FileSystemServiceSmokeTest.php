@@ -45,6 +45,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 		$result = $this->service->list( '/' );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
+		$result = $result->items;
 		$this->assertContainsOnlyInstancesOf( WpDirListItemData::class, $result );
 
 		$byName = [];
@@ -66,7 +67,7 @@ final class FileSystemServiceSmokeTest extends TestCase
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
 
-		$names = array_map( static fn( WpDirListItemData $item ): string => $item->name, $result );
+		$names = array_map( static fn( WpDirListItemData $item ): string => $item->name, $result->items );
 		sort( $names );
 
 		$this->assertSame( [ 'index.php', 'wp-content' ], array_values( $names ) );
@@ -77,9 +78,9 @@ final class FileSystemServiceSmokeTest extends TestCase
 		$result = $this->service->list( '/wp-content', recursive: true );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
-		$this->assertCount( 1, $result );
+		$this->assertCount( 1, $result->items );
 
-		$uploads = array_values( $result )[0];
+		$uploads = $result->items[0];
 
 		$this->assertSame( 'uploads', $uploads->name );
 		$this->assertIsArray( $uploads->files );

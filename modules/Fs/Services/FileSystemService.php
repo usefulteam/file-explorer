@@ -6,6 +6,7 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
 use Usefulteam\FileExplorer\Config;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ArchiveResultData;
+use Usefulteam\FileExplorer\Modules\Fs\Dto\DirListResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ExtractResultData;
@@ -164,20 +165,32 @@ final class FileSystemService
 	/**
 	 * List files and directories in given path.
 	 *
-	 * @param string $path          Optional. WP-relative path of the directory to list its children.
-	 *                              Default '/' (the root). `''` also means the root.
-	 * @param bool   $includeHidden Optional. Whether to include details of hidden ("." prefixed) files.
-	 *                              Default true.
-	 * @param bool   $recursive     Optional. Whether to recursively include file details in nested directories.
-	 *                              Default false.
+	 * Each level is sorted: directories first, then files, each by name (case-insensitive).
 	 *
-	 * @return WpDirListItemData[]|WP_Error List of files and directories, or WP_Error on failure.
+	 * Nested listing is bounded: `$depth` is how many levels below `$path` get their `files`
+	 * filled (0 = only the directory's own children). It's clamped to the
+	 * `file_explorer_max_list_depth` filter (default 3); `$recursive` without `$depth` means that
+	 * maximum. Directories that aren't descended into (too deep, symlinks, unreadable, or cut by
+	 * the cap) have `files === false`. At most `file_explorer_max_list_entries` entries (default
+	 * 5000) are returned in total, walked level by level (so shallow entries win); when the cap is
+	 * hit, the walk stops and `truncated` is true.
+	 *
+	 * @param string   $path          Optional. WP-relative path of the directory to list its children.
+	 *                                Default '/' (the root). `''` also means the root.
+	 * @param bool     $includeHidden Optional. Whether to include details of hidden ("." prefixed) files.
+	 *                                Default true.
+	 * @param bool     $recursive     Optional. Whether to include nested directories down to the
+	 *                                maximum depth. Ignored when `$depth` is given. Default false.
+	 * @param int|null $depth         Optional. Nesting depth (clamped to `0..max`). Default null.
+	 *
+	 * @return DirListResultData|WP_Error List of files and directories, or WP_Error on failure.
 	 */
 	public function list(
 		string $path = '/',
 		bool $includeHidden = true,
-		bool $recursive = false
-	): array|WP_Error
+		bool $recursive = false,
+		?int $depth = null,
+	): DirListResultData|WP_Error
 	{
 		$denied = Capabilities::check( Capabilities::LIST );
 
@@ -199,13 +212,12 @@ final class FileSystemService
 			);
 		}
 
-		$files = $this->wpfs->dirlist(
-			path: $path,
-			include_hidden: $includeHidden,
-			recursive: $recursive,
-		);
+		$limits = $this->listLimits();
+		$depth  = max( 0, min( $depth ?? ( $recursive ? $limits['max_depth'] : 0 ), $limits['max_depth'] ) );
 
-		if ( ! is_array( $files ) ) {
+		$listing = $this->walkList( $path, $includeHidden, $depth, $limits['max_entries'] );
+
+		if ( $listing === null ) {
 			return new WP_Error(
 				code: 'list_failed',
 				message: 'Failed to list files in the directory.',
@@ -213,7 +225,165 @@ final class FileSystemService
 			);
 		}
 
-		return array_map( fn( array $file ) => WpDirListItemData::fromArray( $file ), $files );
+		return new DirListResultData(
+			items: array_map( static fn ( array $file ): WpDirListItemData => WpDirListItemData::fromArray( $file ), $listing['items'] ),
+			truncated: $listing['truncated'],
+		);
+	}
+
+	/**
+	 * Listing limits, filterable with `file_explorer_max_list_depth` and `file_explorer_max_list_entries`.
+	 *
+	 * @return array{max_depth: int, max_entries: int}
+	 */
+	private function listLimits(): array
+	{
+		/**
+		 * Filters the maximum nesting depth of a recursive listing (0 disables nesting).
+		 *
+		 * @param int $max_depth Default 3.
+		 */
+		$max_depth = apply_filters( 'file_explorer_max_list_depth', 3 );
+
+		/**
+		 * Filters the maximum number of entries (all levels) returned by one listing.
+		 *
+		 * @param int $max_entries Default 5000.
+		 */
+		$max_entries = apply_filters( 'file_explorer_max_list_entries', 5000 );
+
+		return [
+			'max_depth'   => is_numeric( $max_depth ) && (int) $max_depth >= 0 ? (int) $max_depth : 3,
+			'max_entries' => is_numeric( $max_entries ) && (int) $max_entries > 0 ? (int) $max_entries : 5000,
+		];
+	}
+
+	/**
+	 * Walk a directory breadth-first for `list()`, sorting each level and stopping at the cap.
+	 *
+	 * @param string $dir           Resolved absolute directory.
+	 * @param bool   $includeHidden Whether to include "." prefixed entries.
+	 * @param int    $depth         Levels below `$dir` whose `files` are filled.
+	 * @param int    $maxEntries    Maximum number of entries in total.
+	 *
+	 * @return array{items: list<array<string, mixed>>, truncated: bool}|null `dirlist()`-shaped
+	 *         entries (nested `files`; `false` when not listed), or null if `$dir` can't be listed.
+	 */
+	private function walkList( string $dir, bool $includeHidden, int $depth, int $maxEntries ): ?array
+	{
+		/** @var array<int, array{entry: array<string, mixed>, children: int[]|null}> $nodes */
+		$nodes = [];
+
+		/** @var int[] $top */
+		$top = [];
+
+		/** @var list<array{0: int|null, 1: string, 2: int}> $queue Parent node id (null: top), directory, level. */
+		$queue     = [ [ null, $dir, 0 ] ];
+		$count     = 0;
+		$truncated = false;
+
+		for ( $head = 0; $head < count( $queue ) && ! $truncated; $head++ ) {
+			[ $parent, $abs, $level ] = $queue[ $head ];
+
+			$entries = $this->listLevel( $abs, $includeHidden );
+
+			if ( $entries === null ) {
+				if ( $parent === null ) {
+					return null;
+				}
+
+				continue; // Unreadable subdirectory: its `files` stay false.
+			}
+
+			$ids = [];
+
+			foreach ( $entries as $entry ) {
+				if ( $count >= $maxEntries ) {
+					$truncated = true;
+					break;
+				}
+
+				$count++;
+
+				$entry['files'] = false;
+				$id             = count( $nodes );
+				$nodes[ $id ]   = [ 'entry' => $entry, 'children' => null ];
+				$ids[]          = $id;
+
+				$child = $abs . '/' . $entry['name'];
+
+				// Never descend into symlinks (loops, or links out of the tree).
+				if ( $entry['type'] === 'd' && $level < $depth && ! is_link( $child ) ) {
+					$queue[] = [ $id, $child, $level + 1 ];
+				}
+			}
+
+			if ( $parent === null ) {
+				$top = $ids;
+			} else {
+				$nodes[ $parent ]['children'] = $ids;
+			}
+		}
+
+		return [
+			'items'     => $this->assembleList( $top, $nodes ),
+			'truncated' => $truncated,
+		];
+	}
+
+	/**
+	 * One directory level for `walkList()`: `dirlist()` entries, directories first, then by name.
+	 *
+	 * @return list<array<string, mixed>>|null Null if the directory can't be listed.
+	 */
+	private function listLevel( string $dir, bool $includeHidden ): ?array
+	{
+		$list = $this->wpfs->dirlist( $dir, $includeHidden, false );
+
+		if ( ! is_array( $list ) ) {
+			return null;
+		}
+
+		$entries = [];
+
+		foreach ( $list as $name => $entry ) {
+			$entry['name'] = (string) $name;
+			$entry['type'] = ( $entry['type'] ?? 'f' ) === 'd' ? 'd' : 'f';
+			$entries[]     = $entry;
+		}
+
+		usort(
+			$entries,
+			static fn ( array $a, array $b ): int => [ $a['type'] !== 'd', strtolower( $a['name'] ), $a['name'] ]
+				<=> [ $b['type'] !== 'd', strtolower( $b['name'] ), $b['name'] ],
+		);
+
+		return $entries;
+	}
+
+	/**
+	 * Turn `walkList()` nodes back into nested `dirlist()`-shaped arrays.
+	 *
+	 * @param int[]                                                                    $ids
+	 * @param array<int, array{entry: array<string, mixed>, children: int[]|null}> $nodes
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function assembleList( array $ids, array $nodes ): array
+	{
+		$items = [];
+
+		foreach ( $ids as $id ) {
+			$entry = $nodes[ $id ]['entry'];
+
+			if ( $nodes[ $id ]['children'] !== null ) {
+				$entry['files'] = $this->assembleList( $nodes[ $id ]['children'], $nodes );
+			}
+
+			$items[] = $entry;
+		}
+
+		return $items;
 	}
 
 	/**

@@ -46,7 +46,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 12 | [Fix single and multiple upload](12-uploads.md) | P1 bug | 04, 10 | done |
 | 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | done |
 | 14 | [Make filesystem access consistent (WP_Filesystem vs direct PHP)](14-filesystem-layer.md) | P2 robustness | 05, 11, 12, 13 | done |
-| 15 | [Performance: lazy service, list limits](15-performance.md) | P2 perf | 03 | todo |
+| 15 | [Performance: lazy service, list limits](15-performance.md) | P2 perf | 03 | done |
 | 16 | [Dead code, docblocks, Composer and README cleanup](16-cleanup-and-docs.md) | P3 hygiene | all others | todo |
 
 ### Batches (one agent session per batch)

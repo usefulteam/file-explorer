@@ -173,7 +173,7 @@ final class PathSandboxTest extends TestCase
 		$result = $this->service->list( '0' );
 
 		$this->assertNotInstanceOf( WP_Error::class, $result );
-		$this->assertSame( [ 'zero.txt' ], array_values( array_map( static fn( $item ): string => $item->name, $result ) ) );
+		$this->assertSame( [ 'zero.txt' ], array_values( array_map( static fn( $item ): string => $item->name, $result->items ) ) );
 	}
 
 	#[DataProvider( 'unusualNames' )]

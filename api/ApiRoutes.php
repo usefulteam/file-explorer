@@ -61,7 +61,14 @@ final readonly class ApiRoutes
 						required: false,
 					),
 					'include_hidden' => $this->boolArg( 'Optionally include details of hidden ("." prefixed) files.' ),
-					'recursive'      => $this->boolArg( 'Whether to recursively include file details in nested directories.' ),
+					'recursive'      => $this->boolArg( 'Whether to include nested directories, down to the maximum depth (filter file_explorer_max_list_depth, default 3). Ignored when depth is sent.' ),
+					'depth'          => [
+						'description'       => 'How many levels of nested directories to include (0 = none). Clamped to the maximum depth. At most file_explorer_max_list_entries entries (default 5000) are returned; "truncated" is true when that cap is hit. Directories come first, then files, each sorted by name.',
+						'type'              => 'integer',
+						'required'          => false,
+						'minimum'           => 0,
+						'validate_callback' => static fn ( $param ) => ( is_int( $param ) && $param >= 0 ) || ( is_string( $param ) && ctype_digit( $param ) ),
+					],
 				],
 			],
 			// Delete a file or folder

@@ -133,6 +133,8 @@ final class FileSystemController extends BaseController
 		$path           = $this->pathParam( $request, 'path' ) ?? '/';
 		$include_hidden = rest_sanitize_boolean( $request->get_param( 'include_hidden' ) );
 		$recursive      = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
+		$depth          = $request->get_param( 'depth' );
+		$depth          = is_int( $depth ) || ( is_string( $depth ) && ctype_digit( $depth ) ) ? (int) $depth : null;
 
 		$fs = $this->fs();
 
@@ -144,6 +146,7 @@ final class FileSystemController extends BaseController
 			path: $path,
 			includeHidden: $include_hidden,
 			recursive: $recursive,
+			depth: $depth,
 		);
 
 		// WP-relative path of the listed directory, used to build `wppath` (never an absolute path).
@@ -162,8 +165,9 @@ final class FileSystemController extends BaseController
 					? null
 					: array_map(
 						fn ( WpDirListItemData $file ) => FsItemData::fromWpDirListItemData( $file, $listed_dir ),
-						$result,
+						$result->items,
 					),
+				truncated: ! ( $result instanceof WP_Error ) && $result->truncated,
 			),
 			$status,
 		);

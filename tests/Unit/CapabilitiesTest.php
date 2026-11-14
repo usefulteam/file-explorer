@@ -105,7 +105,7 @@ final class CapabilitiesTest extends TestCase
 			$this->assertTrue( ( $route['permission_callback'] )(), $name );
 		}
 
-		$this->assertIsArray( $this->service()->list( '/' ) );
+		$this->assertIsArray( $this->service()->list( '/' )->items );
 	}
 
 	public function testCapabilityIsFilterablePerOperation(): void
