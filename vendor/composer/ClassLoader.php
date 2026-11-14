@@ -180,7 +180,7 @@ class ClassLoader
     public function add($prefix, $paths, $prepend = false)
     {
         $paths = (array) $paths;
-        if (! $prefix) {
+        if (!$prefix) {
             if ($prepend) {
                 $this->fallbackDirsPsr0 = array_merge(
                     $paths,
@@ -230,7 +230,7 @@ class ClassLoader
     public function addPsr4($prefix, $paths, $prepend = false)
     {
         $paths = (array) $paths;
-        if (! $prefix) {
+        if (!$prefix) {
             // Register directories for the root namespace.
             if ($prepend) {
                 $this->fallbackDirsPsr4 = array_merge(
@@ -277,7 +277,7 @@ class ClassLoader
      */
     public function set($prefix, $paths)
     {
-        if (! $prefix) {
+        if (!$prefix) {
             $this->fallbackDirsPsr0 = (array) $paths;
         } else {
             $this->prefixesPsr0[$prefix[0]][$prefix] = (array) $paths;
@@ -297,7 +297,7 @@ class ClassLoader
      */
     public function setPsr4($prefix, $paths)
     {
-        if (! $prefix) {
+        if (!$prefix) {
             $this->fallbackDirsPsr4 = (array) $paths;
         } else {
             $length = strlen($prefix);

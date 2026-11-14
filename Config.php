@@ -6,8 +6,6 @@ namespace Usefulteam\FileExplorer;
 
 final class Config
 {
-	private const string PLUGIN_FILE = 'legacyhome/legacyhome.php';
-
 	private static ?self $_instance = null;
 
 	private string $_pluginVersion = '';
@@ -18,10 +16,11 @@ final class Config
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
 
-		$plugin_path = WP_PLUGIN_DIR . '/' . self::PLUGIN_FILE;
+		$plugin_path = self::pluginFile();
 
 		if ( file_exists( $plugin_path ) ) {
-			$plugin_data = get_plugin_data( $plugin_path );
+			// No markup and no translation: the version may be requested before `init`.
+			$plugin_data = get_plugin_data( $plugin_path, false, false );
 
 			if ( isset( $plugin_data['Version'] ) ) {
 				$this->_pluginVersion = $plugin_data['Version'];
@@ -38,9 +37,14 @@ final class Config
 		return self::$_instance;
 	}
 
+	/**
+	 * Absolute path of the plugin's main file.
+	 */
 	public static function pluginFile(): string
 	{
-		return self::PLUGIN_FILE;
+		return defined( 'FILE_EXPLORER_PLUGIN_FILE' )
+			? (string) FILE_EXPLORER_PLUGIN_FILE
+			: __DIR__ . '/file-explorer.php';
 	}
 
 	public static function pluginVersion(): string

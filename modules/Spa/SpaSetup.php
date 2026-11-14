@@ -6,4 +6,5 @@ namespace Usefulteam\FileExplorer\Modules\Spa;
 
 final readonly class SpaSetup
 {
+	// TODO: admin SPA
 }

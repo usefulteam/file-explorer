@@ -387,7 +387,7 @@ class InstalledVersions
             }
         }
 
-        if (self::$installed !== array() && ! $copiedLocalDir) {
+        if (self::$installed !== array() && !$copiedLocalDir) {
             $installed[] = self::$installed;
         }
 

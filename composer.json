@@ -1,7 +1,7 @@
 {
     "name": "usefulteam/file-explorer",
     "description": "File manager / explorer to manage files and directories without FTP access in WordPress",
-    "type": "library",
+    "type": "wordpress-plugin",
     "version": "0.1.0",
     "license": "GPL-3.0-or-later",
     "autoload": {
@@ -17,8 +17,6 @@
             "email": "25834188+contactjavas@users.noreply.github.com"
         }
     ],
-    "minimum-stability": "dev",
-    "require": {
-        "vlucas/phpdotenv": "^5.6@dev"
-    }
+    "minimum-stability": "stable",
+    "require": {}
 }

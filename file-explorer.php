@@ -2,8 +2,6 @@
 
 declare( strict_types=1 );
 
-use Dotenv\Dotenv;
-
 /**
  * Plugin Name: File Manager | File Explorer
  * Description: WordPress file manager / file explorer for to manage files and directories without FTP access.
@@ -18,5 +16,10 @@ use Dotenv\Dotenv;
  * Requires at least: 6.8
  */
 
-$dotenv = Dotenv::createImmutable( ABSPATH );
-$dotenv->load();
+defined( 'ABSPATH' ) || exit;
+
+define( 'FILE_EXPLORER_PLUGIN_FILE', __FILE__ );
+
+require_once __DIR__ . '/vendor/autoload.php';
+
+new \Usefulteam\FileExplorer\App();
