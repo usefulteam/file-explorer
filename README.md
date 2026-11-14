@@ -22,7 +22,7 @@ List, rename, copy, move, delete, chmod and upload files, and create or extract 
 
 ### Requirements
 
-- **PHP 8.3+** with the `zip` extension (for archives)
+- **PHP 8.4+** with the `zip` extension (for archives)
 - **WordPress 6.8+**
 - **Direct filesystem access.** The PHP process must be able to write the files itself, meaning `get_filesystem_method()` returns `direct` or `wp-config.php` has `define( 'FS_METHOD', 'direct' );`. FTP and SSH transports aren't supported. Without direct access, every endpoint returns `503` with `This plugin requires direct filesystem access (FS_METHOD=direct).`
 
@@ -686,7 +686,7 @@ Returning `true` from `file_explorer_god_mode` lets anyone with the plugin's cap
 ## 🧑‍💻 Development
 
 ```bash
-composer install     # PHP ≥ 8.3; versions pinned in composer.lock
+composer install     # PHP ≥ 8.4; versions pinned in composer.lock
 composer test        # PHPUnit + Brain Monkey
 composer analyse     # PHPStan level 6
 ```

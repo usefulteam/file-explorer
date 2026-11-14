@@ -12,7 +12,7 @@ declare( strict_types=1 );
  * Domain Path: /languages/
  * License: GPL-3.0-or-later
  * License URI: https://choosealicense.com/licenses/gpl-3.0/
- * Requires PHP: 8.3
+ * Requires PHP: 8.4
  * Requires at least: 6.8
  */
 

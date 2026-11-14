@@ -3,6 +3,7 @@ includes:
 
 parameters:
 	level: 6
+	phpVersion: 80400
 	# Filter results and WP return values are only typed by PHPDoc; the code re-checks them on purpose.
 	treatPhpDocTypesAsCertain: false
 	# Filesystem state changes between calls (exists(), is_link()...), so never cache their results.
