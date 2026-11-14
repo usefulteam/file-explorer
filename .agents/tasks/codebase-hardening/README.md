@@ -42,7 +42,7 @@ Each task file in this directory is **self-contained** and sized for **one agent
 | 08 | [Validate and fix `chmod`](08-chmod.md) | P1 security | 04 | done |
 | 09 | [Remove global CORS headers](09-cors.md) | P1 security | 03 | done |
 | 10 | [Stop leaking absolute server paths in responses](10-path-leaks.md) | P1 security | 04 | done |
-| 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | todo |
+| 11 | [Fix copy / move / delete correctness](11-copy-move-delete.md) | P1 bug | 04 | done |
 | 12 | [Fix single and multiple upload](12-uploads.md) | P1 bug | 04, 10 | todo |
 | 13 | [Fix archive creation](13-archive-create.md) | P2 bug/perf | 04 | todo |
 | 14 | [Make filesystem access consistent (WP_Filesystem vs direct PHP)](14-filesystem-layer.md) | P2 robustness | 05, 11, 12, 13 | todo |

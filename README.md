@@ -170,6 +170,12 @@ Rename a file or directory to a new name.
 | `path`              | Yes      | `"/wp-content/images/old-image.jpg"` |
 | `new_name`          | Yes      | `"new-image.jpg"`                    |
 
+`new_name` must be a single name: one containing `/` or `\` is refused with `400 invalid_name`
+(use [Move](#move-file-or-directory) to change directories). It then goes through WordPress's
+`sanitize_file_name()`, so e.g. `"my  file.txt"` becomes `"my-file.txt"`; the response's `name` and
+`wppath` show the final name. A name that sanitizes to nothing (e.g. `".."`) is refused with
+`400 invalid_name`.
+
 **cURL example:**
 
 ```bash
@@ -205,8 +211,9 @@ curl -X PATCH \
 		"permsn": "0644",
 		"size": 245760,
 		"lastmodunix": 1703097600,
-		"type": "image/jpeg",
+		"type": "f",
 		"files": null,
+		"mime": null
 	}
 }
 ```
@@ -229,6 +236,13 @@ Delete a file or directory from the server
 | URL Query Params | Required | Value Example                             |
 | ---------------- | -------- | ----------------------------------------- |
 | `path`           | Yes      | `/wp-content/documents/some-document.pdf` |
+| `recursive`      | No       | Either: `0`, `1`, `true`, or `false`      |
+
+- Files and empty directories are deleted as is. A non-empty directory is only deleted with
+  `recursive=true`; otherwise the response is `409 directory_not_empty`.
+- Recursive deletion never follows symlinks: a symlink is removed, not what it points to.
+- If a protected path (e.g. a `.htaccess`) is anywhere in the directory, nothing is deleted
+  (`403 protected_path`). The WordPress root itself can never be deleted (`403 protected_path`).
 
 **cURL example:**
 
@@ -238,9 +252,14 @@ curl -X DELETE \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?path=/wp-content/documents/some-document.pdf" \
   -u "USERNAME:APPLICATION_PASSWORD"
 
-# Delete a directory
+# Delete an empty directory
 curl -X DELETE \
   "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?path=/wp-content/documents" \
+  -u "USERNAME:APPLICATION_PASSWORD"
+
+# Delete a directory with everything inside it
+curl -X DELETE \
+  "https://your-wordpress-site.com/wp-json/file-explorer/v1/files?path=/wp-content/documents&recursive=true" \
   -u "USERNAME:APPLICATION_PASSWORD"
 ```
 
@@ -271,6 +290,15 @@ Copy a file or directory.
 | `path`              | Yes      | `"/wp-content/images/image.jpg"`      |
 | `destination`       | Yes      | `"/wp-content/backups/new-image.jpg"` |
 | `overwrite`         | No       | Either: `0`, `1`, `true`, or `false`  |
+
+- Directories are copied with everything inside them. A directory that contains symlinks is
+  refused (`422 contains_symlink`) instead of being copied through the links.
+- The destination can't be the source, be inside it, or contain it (`400 invalid_destination`).
+- An existing destination gives `409 target_exists`, unless `overwrite` is `true`. Then it's
+  replaced (not merged), but only by an item of the same type: a file never replaces a
+  directory or the other way round (`409 target_type_mismatch`). The old item is only removed
+  once the copy succeeded.
+- A failed copy is `500 copy_failed`, and a partial copy is removed.
 
 **cURL example:**
 
@@ -308,8 +336,9 @@ curl -X POST \
 		"permsn": "0644",
 		"size": 245760,
 		"lastmodunix": 1703097600,
-		"type": "image/jpeg",
+		"type": "f",
 		"files": null,
+		"mime": null
 	}
 }
 ```
@@ -337,6 +366,12 @@ including the new name.
 | `path`              | Yes      | `"/wp-content/images/image.jpg"`     |
 | `destination`       | Yes      | `"/wp-content/backups/image.jpg"`    |
 | `overwrite`         | No       | Either: `0`, `1`, `true`, or `false` |
+
+- The destination can't be the source, be inside it, or contain it (`400 invalid_destination`).
+- `overwrite` works as for [Copy](#copy-file-or-directory): it replaces an existing item of the
+  same type (`409 target_exists` without it, `409 target_type_mismatch` for a file over a
+  directory or the other way round). The old item is only removed once the move succeeded.
+- A failed move is `500 move_failed`.
 
 **cURL example:**
 
@@ -385,8 +420,9 @@ curl -X PATCH \
 		"permsn": "0644",
 		"size": 245760,
 		"lastmodunix": 1703097600,
-		"type": "image/jpeg",
+		"type": "f",
 		"files": null,
+		"mime": null
 	}
 }
 ```

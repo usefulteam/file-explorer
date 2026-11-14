@@ -70,7 +70,8 @@ final readonly class ApiRoutes
 				'callback'            => [ $fs_controller, 'delete' ],
 				'permission_callback' => $this->permission( Capabilities::DELETE ),
 				'args'                => [
-					'path' => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf. Protected paths (and directories containing them) are refused with 403 protected_path.' ),
+					'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf. Protected paths (and directories containing them) are refused with 403 protected_path.' ),
+					'recursive' => $this->boolArg( 'Whether to delete a non-empty directory with everything inside it (409 directory_not_empty otherwise). Symlinks are removed, never followed.', default: false ),
 				],
 			],
 		] );
@@ -83,10 +84,11 @@ final readonly class ApiRoutes
 			'args'                => [
 				'path'     => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf' ),
 				'new_name' => [
-					'description'       => 'The new name for the file or directory. Executable or server-config types (e.g. .php, .htaccess) are refused with 403 blocked_file_type.',
+					'description'       => 'The new name for the file or directory (a single segment: "/" and "\\" are refused with 400 invalid_name). It goes through sanitize_file_name(); the response shows the final name. Executable or server-config types (e.g. .php, .htaccess) are refused with 403 blocked_file_type.',
 					'type'              => 'string',
 					'required'          => true,
-					'sanitize_callback' => 'sanitize_file_name',
+					// Keep the raw value: the service refuses separators before sanitizing.
+					'sanitize_callback' => static fn ( $param ) => $param,
 					'validate_callback' => fn ( $param ) => is_string( $param ) && trim( $param ) !== '',
 				],
 			],
@@ -99,8 +101,8 @@ final readonly class ApiRoutes
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf' ),
-				'destination' => $this->pathArg( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type.' ),
-				'overwrite'   => $this->boolArg( 'Whether to overwrite the destination if it exists.', default: false ),
+				'destination' => $this->pathArg( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.' ),
+				'overwrite'   => $this->boolArg( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', default: false ),
 			],
 		] );
 
@@ -111,8 +113,8 @@ final readonly class ApiRoutes
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to move. E.g: /wp-content/docs/doc.pdf' ),
-				'destination' => $this->pathArg( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type.' ),
-				'overwrite'   => $this->boolArg( 'Whether to overwrite the destination if it exists.', default: false ),
+				'destination' => $this->pathArg( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.' ),
+				'overwrite'   => $this->boolArg( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', default: false ),
 			],
 		] );
 

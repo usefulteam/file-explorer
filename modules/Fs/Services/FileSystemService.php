@@ -152,6 +152,11 @@ final class FileSystemService
 	/**
 	 * Rename a file or directory.
 	 *
+	 * The new name must be a single path segment: a name containing `/` or `\` is refused (400
+	 * `invalid_name`). It's then passed through `sanitize_file_name()`; if that leaves nothing
+	 * (e.g. `..`), it's refused (400 `invalid_name`). Otherwise the sanitized name is used, and the
+	 * response's `name` / `wppath` show the final name, which may differ from the one sent.
+	 *
 	 * @param string $source   WP-relative path of the source (file/directory).
 	 * @param string $new_name The new name for the source (a single path segment).
 	 *
@@ -167,12 +172,28 @@ final class FileSystemService
 			);
 		}
 
-		$new_name = $new_name === '' ? '' : sanitize_file_name( $new_name );
-
 		if ( $new_name === '' ) {
 			return new WP_Error(
 				code: 'new_name_required',
 				message: 'New name not provided',
+				data: ['status' => 400]
+			);
+		}
+
+		if ( strpbrk( $new_name, '/\\' ) !== false ) {
+			return new WP_Error(
+				code: 'invalid_name',
+				message: 'The new name must not contain "/" or "\\". Use the move route to change directories.',
+				data: ['status' => 400]
+			);
+		}
+
+		$new_name = sanitize_file_name( $new_name );
+
+		if ( $new_name === '' ) {
+			return new WP_Error(
+				code: 'invalid_name',
+				message: 'The new name is not a valid file name.',
 				data: ['status' => 400]
 			);
 		}
@@ -242,28 +263,24 @@ final class FileSystemService
 			);
 		}
 
-		$file_permsn = fileperms( $destination );
-		$file_size   = filesize( $destination );
-		$lastmodunix = filemtime( $destination );
-
-		return new FsItemData(
-			name: basename( $destination ),
-			wppath: $this->fsPathToWpPath( $destination ),
-			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
-			size: $file_size === false ? null : $file_size,
-			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
-		);
+		return $this->buildItemData( $destination );
 	}
 
 	/**
 	 * Delete a file or directory.
 	 *
-	 * @param string $path WP-relative path of the item (file/directory) to delete.
+	 * A non-empty directory is only deleted with `$recursive` (409 `directory_not_empty`
+	 * otherwise). Recursive deletion never follows symlinks: a symlink is removed, not what it
+	 * points to (a symlink given as `$path` too). Nothing is deleted if any item in the tree is
+	 * protected (403 `protected_path`). The root itself is protected (403).
+	 *
+	 * @param string $path      WP-relative path of the item (file/directory) to delete.
+	 * @param bool   $recursive Optional. Whether to delete a non-empty directory with its contents.
+	 *                          Default false.
 	 *
 	 * @return true|WP_Error
 	 */
-	public function delete( string $path ): true|WP_Error
+	public function delete( string $path, bool $recursive = false ): true|WP_Error
 	{
 		if ( $path === '' ) {
 			return new WP_Error(
@@ -291,7 +308,7 @@ final class FileSystemService
 			return $denied;
 		}
 
-		if ( ! $this->wpfs->exists( $path ) ) {
+		if ( ! $this->wpfs->exists( $path ) && ! is_link( $path ) ) {
 			return new WP_Error(
 				code: 'not_found',
 				message: 'File or directory not found.',
@@ -299,13 +316,33 @@ final class FileSystemService
 			);
 		}
 
-		$success = $this->wpfs->delete(
-			file: $path,
-			recursive: false,
-			type: $this->wpfs->is_dir( $path ) ? 'd' : 'f',
-		);
+		if ( ! is_link( $path ) && $this->wpfs->is_dir( $path ) ) {
+			$tree = $this->scanTree( $path );
 
-		return $success ?: new WP_Error(
+			if ( $tree === null ) {
+				return new WP_Error(
+					code: 'delete_failed',
+					message: 'Failed to list the directory.',
+					data: ['status' => 500],
+				);
+			}
+
+			if ( $tree !== [] && ! $recursive ) {
+				return new WP_Error(
+					code: 'directory_not_empty',
+					message: 'The directory is not empty. Send recursive=true to delete it with its contents.',
+					data: ['status' => 409],
+				);
+			}
+
+			$denied = $this->checkTreeModify( $path, $tree );
+
+			if ( $denied instanceof WP_Error ) {
+				return $denied;
+			}
+		}
+
+		return $this->deleteTree( $path ) ?: new WP_Error(
 			code: 'delete_failed',
 			message: 'Failed to delete.',
 			data: ['status' => 500],
@@ -315,6 +352,13 @@ final class FileSystemService
 	/**
 	 * Copy a file or directory.
 	 *
+	 * Directories are copied with everything inside them; a directory that contains symlinks is
+	 * refused (422 `contains_symlink`) rather than copied partially or through the links.
+	 * Copying onto the source, into it or onto one of its ancestors is refused (400
+	 * `invalid_destination`). An existing destination gives 409 `target_exists` unless
+	 * `$overwrite`, which replaces it (same type only: 409 `target_type_mismatch` otherwise);
+	 * the old item is only deleted once the copy succeeded. A failed copy is 500 `copy_failed`.
+	 *
 	 * @param string          $source      WP-relative path of the source (file/directory).
 	 * @param string          $destination WP-relative path of the copied item.
 	 * @param bool            $overwrite   Optional. Whether to overwrite the destination if it exists.
@@ -323,7 +367,7 @@ final class FileSystemService
 	 *                                     Accepts mode like 0755, 755, '0755', '755' (will be converted to octal).
 	 *                                     Default null.
 	 *
-	 * @return FsResultData|WP_Error Data of newly copied item, or WP_Error on failure.
+	 * @return FsItemData|WP_Error Data of newly copied item, or WP_Error on failure.
 	 */
 	public function copy(
 		string $source,
@@ -375,6 +419,12 @@ final class FileSystemService
 			return $denied;
 		}
 
+		$denied = $this->checkNotNested( $source, $destination );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error(
 				code: 'not_found',
@@ -383,54 +433,68 @@ final class FileSystemService
 			);
 		}
 
+		$source_is_dir = $this->wpfs->is_dir( $source );
+
 		// Copying a directory creates every file inside it too.
-		if ( $this->wpfs->is_dir( $source ) ) {
-			$denied = $this->checkTreeCreate( $source, $destination );
+		if ( $source_is_dir ) {
+			$tree = $this->scanTree( $source );
+
+			if ( $tree === null ) {
+				return new WP_Error(
+					code: 'copy_failed',
+					message: 'Failed to list the source directory.',
+					data: ['status' => 500]
+				);
+			}
+
+			if ( in_array( 'l', $tree, true ) ) {
+				return new WP_Error(
+					code: 'contains_symlink',
+					message: 'The directory contains symbolic links, which are not copied. Remove them or copy the items one by one.',
+					data: ['status' => 422]
+				);
+			}
+
+			$denied = $this->checkTreeCreate( $destination, $tree );
 
 			if ( $denied instanceof WP_Error ) {
 				return $denied;
 			}
 		}
 
-		if ( $this->wpfs->exists( $destination ) ) {
-			return new WP_Error(
-				code: 'target_exists',
-				message: 'File or directory already exists at destination.',
-				data: ['status' => 409]
-			);
+		$denied = $this->checkReplace( $destination, $source_is_dir, $overwrite );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
-		$success = $this->wpfs->copy(
-			source: $source,
-			destination: $destination,
-			overwrite: $overwrite,
-			mode: $mode ?? false,
-		);
+		$write = $source_is_dir
+			? fn (): bool => $this->copyTree( $source, $destination, $tree )
+			: fn (): bool => $this->wpfs->copy(
+				source: $source,
+				destination: $destination,
+				overwrite: false,
+				mode: $mode ?? false,
+			);
 
-		if ( ! $success ) {
-			new WP_Error(
+		if ( ! $this->writeReplacing( $destination, $write ) ) {
+			return new WP_Error(
 				code: 'copy_failed',
 				message: 'Failed to copy file or directory.',
 				data: ['status' => 500]
 			);
 		}
 
-		$file_permsn = fileperms( $destination );
-		$file_size   = filesize( $destination );
-		$lastmodunix = filemtime( $destination );
-
-		return new FsItemData(
-			name: basename( $destination ),
-			wppath: $this->fsPathToWpPath( $destination ),
-			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
-			size: $file_size === false ? null : $file_size,
-			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
-		);
+		return $this->buildItemData( $destination );
 	}
 
 	/**
 	 * Move a file or directory.
+	 *
+	 * Moving onto the source, into it or onto one of its ancestors is refused (400
+	 * `invalid_destination`). An existing destination gives 409 `target_exists` unless
+	 * `$overwrite`, which replaces it (same type only: 409 `target_type_mismatch` otherwise);
+	 * the old item is only deleted once the move succeeded. A failed move is 500 `move_failed`.
 	 *
 	 * @param string $source      WP-relative path of the source (file/directory).
 	 * @param string $destination WP-relative path (including the new name) of the moved item.
@@ -488,40 +552,40 @@ final class FileSystemService
 			return $denied;
 		}
 
+		$denied = $this->checkNotNested( $source, $destination );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error( 'not_found', 'Source does not exist.', ['status' => 404] );
 		}
 
-		if ( $this->wpfs->exists( $destination ) ) {
-			return new WP_Error( 'target_exists', 'Destination already exists.', ['status' => 409] );
+		$denied = $this->checkReplace( $destination, $this->wpfs->is_dir( $source ), $overwrite );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
-		$success = $this->wpfs->move(
-			source: $source,
-			destination: $destination,
-			overwrite: $overwrite,
+		$moved = $this->writeReplacing(
+			$destination,
+			fn (): bool => $this->wpfs->move(
+				source: $source,
+				destination: $destination,
+				overwrite: false,
+			),
 		);
 
-		if ( ! $success ) {
-			new WP_Error(
+		if ( ! $moved ) {
+			return new WP_Error(
 				code: 'move_failed',
 				message: 'Failed to move file or directory.',
 				data: ['status' => 500]
 			);
 		}
 
-		$file_permsn = fileperms( $destination );
-		$file_size   = filesize( $destination );
-		$lastmodunix = filemtime( $destination );
-
-		return new FsItemData(
-			name: basename( $destination ),
-			wppath: $this->fsPathToWpPath( $destination ),
-			permsn: $file_permsn === false ? null : substr( sprintf( '%o', $file_permsn ), -4 ),
-			size: $file_size === false ? null : $file_size,
-			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-			type: $this->wpfs->is_dir( $destination ) ? 'd' : 'f',
-		);
+		return $this->buildItemData( $destination );
 	}
 
 	/**
@@ -1588,37 +1652,17 @@ final class FileSystemService
 	}
 
 	/**
-	 * Policy check for copying the tree under `$sourceDir` to `$destinationDir`: no file with a
-	 * blocked type and nothing that would land on a protected path.
+	 * Policy check for copying a source tree to `$destinationDir`: no file with a blocked type
+	 * and nothing that would land on a protected path.
 	 *
-	 * @param string $sourceDir      Resolved absolute source directory.
-	 * @param string $destinationDir Resolved absolute destination directory.
+	 * @param string                     $destinationDir Resolved absolute destination directory.
+	 * @param array<string, 'd'|'f'|'l'> $tree           `scanTree()` of the source directory.
 	 */
-	private function checkTreeCreate( string $sourceDir, string $destinationDir ): true|WP_Error
+	private function checkTreeCreate( string $destinationDir, array $tree ): true|WP_Error
 	{
-		$list = $this->wpfs->dirlist( $sourceDir, true, true );
-
-		if ( ! is_array( $list ) ) {
-			return true; // Nothing listable to check; the copy itself will fail.
-		}
-
-		return $this->checkListCreate( $list, $destinationDir );
-	}
-
-	/**
-	 * @param array<string, array{type: string, files?: mixed}> $list `dirlist()` result.
-	 * @param string                                             $dir  Absolute target directory of `$list`.
-	 */
-	private function checkListCreate( array $list, string $dir ): true|WP_Error
-	{
-		foreach ( $list as $name => $info ) {
-			$target = "$dir/$name";
-			$is_dir = ( $info['type'] ?? 'f' ) === 'd';
-			$result = $is_dir ? $this->policy->checkModify( $target ) : $this->policy->checkCreate( $target );
-
-			if ( $result === true && $is_dir && is_array( $info['files'] ?? null ) ) {
-				$result = $this->checkListCreate( $info['files'], $target );
-			}
+		foreach ( $tree as $rel => $type ) {
+			$target = "$destinationDir/$rel";
+			$result = $type === 'd' ? $this->policy->checkModify( $target ) : $this->policy->checkCreate( $target );
 
 			if ( $result instanceof WP_Error ) {
 				return $result;
@@ -1626,6 +1670,220 @@ final class FileSystemService
 		}
 
 		return true;
+	}
+
+	/**
+	 * Refuse copying or moving an item onto itself, into itself (`/a` → `/a/sub`, which would
+	 * recurse forever for a copy) or onto one of its ancestors (which `overwrite` would delete).
+	 *
+	 * Compares the resolved paths and, for existing items, their canonical forms.
+	 *
+	 * @return true|WP_Error 400 `invalid_destination`.
+	 */
+	private function checkNotNested( string $source, string $destination ): true|WP_Error
+	{
+		$forms = static function ( string $path ): array {
+			$real = file_exists( $path ) ? realpath( $path ) : false;
+
+			return $real === false ? [ $path ] : [ $path, rtrim( wp_normalize_path( $real ), '/' ) ];
+		};
+
+		foreach ( $forms( $source ) as $from ) {
+			foreach ( $forms( $destination ) as $to ) {
+				if ( $this->isInside( $to, $from ) || $this->isInside( $from, $to ) ) {
+					return new WP_Error(
+						code: 'invalid_destination',
+						message: 'The destination cannot be the source, be inside it, or contain it.',
+						data: ['status' => 400]
+					);
+				}
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Checks before writing to `$destination` with copy or move.
+	 *
+	 * If it exists: 409 `target_exists` without `$overwrite`; 409 `target_type_mismatch` if a
+	 * file would replace a directory or the other way round; and, since it will be deleted,
+	 * the same protected-path checks as `delete()` (403).
+	 *
+	 * @param string $destination Resolved absolute destination.
+	 * @param bool   $sourceIsDir Whether the source is a directory.
+	 * @param bool   $overwrite   Whether an existing destination may be replaced.
+	 */
+	private function checkReplace( string $destination, bool $sourceIsDir, bool $overwrite ): true|WP_Error
+	{
+		if ( ! $this->wpfs->exists( $destination ) && ! is_link( $destination ) ) {
+			return true;
+		}
+
+		if ( ! $overwrite ) {
+			return new WP_Error(
+				code: 'target_exists',
+				message: 'File or directory already exists at destination.',
+				data: ['status' => 409]
+			);
+		}
+
+		$destination_is_dir = ! is_link( $destination ) && $this->wpfs->is_dir( $destination );
+
+		if ( $destination_is_dir !== $sourceIsDir ) {
+			return new WP_Error(
+				code: 'target_type_mismatch',
+				message: $sourceIsDir
+					? 'A file exists at the destination; a directory cannot replace it.'
+					: 'A directory exists at the destination; a file cannot replace it.',
+				data: ['status' => 409]
+			);
+		}
+
+		$denied = $this->policy->checkModify( $destination, includeContents: true );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
+
+		return $destination_is_dir ? $this->checkTreeModify( $destination ) : true;
+	}
+
+	/**
+	 * Run `$write` to create `$destination`, replacing what's there (already allowed by
+	 * `checkReplace()`).
+	 *
+	 * An existing destination is first moved aside to a hidden sibling, and only deleted once
+	 * `$write` succeeds; if it fails, the partial result is removed and the original put back.
+	 * Without an existing destination, a partial result of a failed `$write` is removed.
+	 *
+	 * @param string          $destination Resolved absolute destination.
+	 * @param callable(): bool $write      Creates `$destination`; returns whether it succeeded.
+	 */
+	private function writeReplacing( string $destination, callable $write ): bool
+	{
+		if ( ! $this->wpfs->exists( $destination ) && ! is_link( $destination ) ) {
+			if ( $write() ) {
+				return true;
+			}
+
+			if ( $this->wpfs->exists( $destination ) || is_link( $destination ) ) {
+				$this->deleteTree( $destination );
+			}
+
+			return false;
+		}
+
+		$backup = wp_normalize_path( dirname( $destination ) ) . '/.' . basename( $destination ) . '.fe-replaced-' . bin2hex( random_bytes( 6 ) );
+
+		if ( ! $this->wpfs->move( $destination, $backup, false ) ) {
+			return false;
+		}
+
+		if ( $write() ) {
+			$this->deleteTree( $backup );
+
+			return true;
+		}
+
+		if ( $this->wpfs->exists( $destination ) || is_link( $destination ) ) {
+			$this->deleteTree( $destination );
+		}
+
+		$this->wpfs->move( $backup, $destination, false );
+
+		return false;
+	}
+
+	/**
+	 * Copy a directory tree (from `scanTree()`, without symlinks) to a new directory.
+	 *
+	 * Directories get `FS_CHMOD_DIR` and files `FS_CHMOD_FILE`, like WP core's `copy_dir()`.
+	 *
+	 * @param string                     $source      Resolved absolute source directory.
+	 * @param string                     $destination Resolved absolute destination (must not exist).
+	 * @param array<string, 'd'|'f'|'l'> $tree        `scanTree( $source )`.
+	 *
+	 * @return bool Whether everything was copied (a partial copy is left for the caller to remove).
+	 */
+	private function copyTree( string $source, string $destination, array $tree ): bool
+	{
+		if ( ! $this->wpfs->mkdir( $destination, FS_CHMOD_DIR ) ) {
+			return false;
+		}
+
+		foreach ( $tree as $rel => $type ) {
+			$from = "$source/$rel";
+			$to   = "$destination/$rel";
+
+			// A symlink may have appeared since the scan; never follow one.
+			if ( $type === 'l' || is_link( $from ) ) {
+				return false;
+			}
+
+			$ok = $type === 'd'
+				? $this->wpfs->mkdir( $to, FS_CHMOD_DIR )
+				: $this->wpfs->copy( $from, $to, false, FS_CHMOD_FILE );
+
+			if ( ! $ok ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Delete a file, a symlink or a directory with everything inside it, without following symlinks.
+	 *
+	 * Unlike `WP_Filesystem_Direct::delete( recursive: true )`, which descends into a symlink to a
+	 * directory and deletes the files it points to.
+	 *
+	 * @param string $path Resolved absolute path.
+	 *
+	 * @return bool Whether everything was deleted.
+	 */
+	private function deleteTree( string $path ): bool
+	{
+		if ( is_link( $path ) ) {
+			return $this->deleteLink( $path );
+		}
+
+		if ( ! $this->wpfs->is_dir( $path ) ) {
+			return $this->wpfs->delete( $path, false, 'f' );
+		}
+
+		$tree = $this->scanTree( $path );
+
+		if ( $tree === null ) {
+			return false;
+		}
+
+		$ok = true;
+
+		// Children first.
+		foreach ( array_reverse( $tree, true ) as $rel => $type ) {
+			$item = "$path/$rel";
+
+			$ok = match ( $type ) {
+				'l'     => $this->deleteLink( $item ),
+				'd'     => $this->wpfs->delete( $item, false, 'd' ),
+				default => $this->wpfs->delete( $item, false, 'f' ),
+			} && $ok;
+		}
+
+		return $this->wpfs->delete( $path, false, 'd' ) && $ok;
+	}
+
+	/**
+	 * Remove a symlink itself (never its target).
+	 *
+	 * `unlink()` removes file symlinks everywhere and directory symlinks on *nix; Windows needs
+	 * `rmdir()` for directory symlinks and junctions.
+	 */
+	private function deleteLink( string $path ): bool
+	{
+		return @unlink( $path ) || @rmdir( $path );
 	}
 
 	/**

@@ -125,7 +125,8 @@ final class FileSystemController extends BaseController
 	public function rename( WP_REST_Request $request ): WP_REST_Response
 	{
 		$source_path = $this->pathParam( $request, 'path' ) ?? '';
-		$new_name    = sanitize_file_name( strval( $request->get_param( 'new_name' ) ) );
+		// Passed as sent: the service refuses separators before sanitizing the name.
+		$new_name    = $this->pathParam( $request, 'new_name' ) ?? '';
 
 		$result = $this->fsService->rename( $source_path, $new_name );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
@@ -148,9 +149,10 @@ final class FileSystemController extends BaseController
 	 */
 	public function delete( WP_REST_Request $request ): WP_REST_Response
 	{
-		$path = $this->pathParam( $request, 'path' ) ?? '';
+		$path      = $this->pathParam( $request, 'path' ) ?? '';
+		$recursive = rest_sanitize_boolean( $request->get_param( 'recursive' ) );
 
-		$result = $this->fsService->delete( $path );
+		$result = $this->fsService->delete( $path, $recursive );
 		$status = $result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200;
 
 		return new WP_REST_Response(

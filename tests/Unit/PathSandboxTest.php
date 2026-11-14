@@ -353,10 +353,12 @@ final class PathSandboxTest extends TestCase
 	{
 		$result = $this->service->rename( '/wp-content/uploads/a.txt', '../../../outside/x.txt' );
 
-		// `sanitize_file_name()` strips the slashes, so the name stays in the source directory.
-		$this->assertNotInstanceOf( WP_Error::class, $result );
-		$this->assertStringStartsWith( '/wp-content/uploads/', $result->wppath );
+		// Task 11: a new name with a separator is refused outright (not sanitized into something else).
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'invalid_name', $result->get_error_code() );
+		$this->assertSame( [ 'status' => 400 ], $result->get_error_data() );
 		$this->assertFileDoesNotExist( $this->outside . '/x.txt' );
+		$this->assertFileExists( ABSPATH . 'wp-content/uploads/a.txt' );
 	}
 
 	public function testRootCannotBeRenamed(): void
