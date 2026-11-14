@@ -326,7 +326,7 @@ final class PathSandboxTest extends TestCase
 			'move source'          => $this->service->move( $evil, '/wp-content/leak.txt' ),
 			'move destination'     => $this->service->move( '/index.php', $new ),
 			'upload'               => $this->service->upload( $file, '/../outside' ),
-			'upload multiple'      => $this->service->uploadMultiple( [ 'name' => [ 'a.txt' ] ], '/../outside' ),
+			'upload multiple'      => $this->service->uploadMultiple( array_map( static fn ( $value ): array => [ $value ], $file ), '/../outside' ),
 			'archive destination'  => $this->service->archive( [ '/index.php' ], '/../outside/a.zip' ),
 			'archive path'         => $this->service->archive( [ '/index.php', $evil ], '/a.zip' ),
 			'extract zip'          => $this->service->extractArchive( '/../outside/a.zip', '/wp-content' ),

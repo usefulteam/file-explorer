@@ -6,6 +6,7 @@ namespace Usefulteam\FileExplorer\Api\Controllers;
 
 use Usefulteam\FileExplorer\Modules\Base\Response\BaseResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
+use Usefulteam\FileExplorer\Modules\Fs\Dto\UploadItemResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Response\ArchiveResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\ChmodResponse;
@@ -13,7 +14,6 @@ use Usefulteam\FileExplorer\Modules\Fs\Response\DirListResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\ExtractResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\FsItemResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\UploadMultipleResponse;
-use Usefulteam\FileExplorer\Modules\Fs\Response\WpUploadMultipleResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\UploadResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
@@ -266,7 +266,8 @@ final class FileSystemController extends BaseController
 	 */
 	public function uploadMultiple( WP_REST_Request $request ): WP_REST_Response
 	{
-		$files = $request->get_file_params();
+		$file_params = $request->get_file_params();
+		$files       = isset( $file_params['files'] ) && is_array( $file_params['files'] ) ? $file_params['files'] : [];
 
 		/**
 		 * Custom upload directory path (WP-relative).
@@ -275,39 +276,75 @@ final class FileSystemController extends BaseController
 		$destination = $this->pathParam( $request, 'destination' );
 		$destination = $destination === '' ? null : $destination;
 
-		$result  = $this->fsService->uploadMultiple( $files, $destination );
-		$status  = 200;
-		$message = 'All files uploaded successfully.';
+		$result = $this->fsService->uploadMultiple( $files, $destination );
 
 		if ( $result instanceof WP_Error ) {
-			$status  = $this->wpErrorToHttpStatus( $result );
-			$message = $result->get_error_message();
+			return new WP_REST_Response(
+				new UploadMultipleResponse(
+					success: false,
+					message: $result->get_error_message(),
+				),
+				$this->wpErrorToHttpStatus( $result ),
+			);
 		}
 
-		if ( is_array( $result ) ) {
-			$all_errors = array_filter( $result, fn ( $item ) => $item instanceof WP_Error );
+		// Same order as the service's results.
+		$names = array_column( FileSystemService::normalizeUploadedFiles( $files ) ?? [], 'name' );
 
-			if ( count( $all_errors ) === count( $result ) ) {
-				$status  = 500;
-				$message = 'Files upload failed.';
-			} else {
-				// 207 Multi-Status (some successful, some failed)
-				$status  = 207;
-				$message = 'Some files were uploaded successfully.';
+		/** @var UploadItemResultData[] $items */
+		$items  = [];
+		$errors = [];
+
+		foreach ( array_values( $result ) as $i => $item ) {
+			$items[] = UploadItemResultData::fromResult( (string) ( $names[ $i ] ?? '' ), $item, $this->fsService );
+
+			if ( $item instanceof WP_Error ) {
+				$errors[] = $item;
 			}
 		}
 
-		$wp_multiple_upload_response = new WpUploadMultipleResponse(
-			success: ! ( $result instanceof WP_Error ),
-			message: $message,
-			data: $result,
-		);
+		if ( $errors === [] ) {
+			$status  = 200;
+			$message = 'All files uploaded successfully.';
+		} elseif ( count( $errors ) < count( $items ) ) {
+			$status  = 207; // Multi-Status: some uploaded, some failed.
+			$message = 'Some files were uploaded successfully.';
+		} else {
+			$status  = $this->batchErrorStatus( $errors );
+			$message = 'No files were uploaded.';
+		}
 
 		return new WP_REST_Response(
-			// Prevent exposing full path of the uploaded files.
-			UploadMultipleResponse::fromWpUploadMultipleResponse( $wp_multiple_upload_response, $this->fsService ),
+			new UploadMultipleResponse(
+				success: count( $errors ) < count( $items ),
+				message: $message,
+				data: $items,
+			),
 			$status,
 		);
+	}
+
+	/**
+	 * Status of a batch upload in which every file failed: their common status if they all
+	 * share one, 400 if they're all client errors, 500 otherwise.
+	 *
+	 * @param WP_Error[] $errors
+	 */
+	private function batchErrorStatus( array $errors ): int
+	{
+		$statuses = array_unique( array_map( $this->wpErrorToHttpStatus( ... ), $errors ) );
+
+		if ( count( $statuses ) === 1 ) {
+			return (int) reset( $statuses );
+		}
+
+		foreach ( $statuses as $status ) {
+			if ( $status >= 500 ) {
+				return 500;
+			}
+		}
+
+		return 400;
 	}
 
 	/**

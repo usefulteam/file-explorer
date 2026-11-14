@@ -442,9 +442,14 @@ Upload a single file to the server
 
 `POST /wp-json/file-explorer/v1/files/upload`
 
+Send it as `multipart/form-data`.
+
 | Request Body Params | Required | Value Example              |
 | ------------------- | -------- | -------------------------- |
+| `file`              | Yes      | The file (one file field)  |
 | `destination`       | No       | `"/wp-content/assets-dir"` |
+
+`destination` must be an **existing directory** (404 if it's missing, 400 if it's a file; it is never created). Without it, the file goes to WordPress's default upload directory (e.g. `/wp-content/uploads/2025/01`). WordPress's allowed file types apply (users with the `unfiltered_upload` capability bypass them), and the plugin's blocked types apply to everyone (see [Protected paths and blocked file types](#protected-paths-and-blocked-file-types)). A file with the same name gets a unique name (`file-1.jpg`).
 
 **cURL example:**
 
@@ -467,15 +472,16 @@ curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upl
 {
   "success": true,
   "message": "File uploaded successfully.",
-	"data": {
-		"name": "file.jpg",
-		"wppath": "wp-content/uploads/2025/01/file.jpg",
-		"permsn": "0644",
-		"size": 245760,
-		"lastmodunix": 1703097600,
-		"type": "image/jpeg",
-		"files": null,
-	}
+  "data": {
+    "name": "file.jpg",
+    "wppath": "/wp-content/uploads/2025/01/file.jpg",
+    "permsn": "0644",
+    "size": 245760,
+    "lastmodunix": 1703097600,
+    "type": "f",
+    "files": null,
+    "mime": "image/jpeg"
+  }
 }
 ```
 
@@ -488,15 +494,31 @@ curl -X POST "https://your-wordpress-site.com/wp-json/file-explorer/v1/files/upl
 }
 ```
 
+Error statuses: 400 for a missing or malformed file, a partial upload or a file type WordPress refuses; 403 for a blocked type or protected destination; 404 / 400 for a bad `destination`; 413 when the file exceeds PHP's `upload_max_filesize`; 500 when the server can't store the file.
+
 ### Upload Multiple Files
 
 Upload multiple files to the server in a single request.
 
 `POST /wp-json/file-explorer/v1/files/batch-upload`
 
-| Request Body Params | Required | Value Example              |
-| ------------------- | -------- | -------------------------- |
-| `destination`       | No       | `"/wp-content/assets-dir"` |
+Send it as `multipart/form-data`.
+
+| Request Body Params | Required | Value Example                                |
+| ------------------- | -------- | -------------------------------------------- |
+| `files[]`           | Yes      | One field per file (all named `files[]`)     |
+| `destination`       | No       | `"/wp-content/assets-dir"`                   |
+
+Each file is handled like a single upload (same `destination` and type rules), and one file failing doesn't stop the others. At most 50 files per request (413 otherwise; change it with the `file_explorer_upload_max_files` filter).
+
+`data` has one entry per file, **in the order sent**. `name` is always the name the client sent, so results can be matched to inputs; the stored file (whose name may differ, e.g. `file-1.jpg`) is in `data`. A failed file has `success: false` with `code` and `message`.
+
+| Outcome                    | Status                                                      | `success` |
+| -------------------------- | ----------------------------------------------------------- | --------- |
+| Every file uploaded        | 200                                                         | `true`    |
+| Some files uploaded        | 207                                                         | `true`    |
+| No file uploaded           | The files' common status, else 400 (client errors) or 500   | `false`   |
+| No / malformed `files[]`   | 400 (`data: null`)                                          | `false`   |
 
 **cURL example:**
 
@@ -523,24 +545,38 @@ curl -X POST \
   "success": true,
   "message": "All files uploaded successfully.",
   "data": [
-		{
-			"name": "file1.jpg",
-			"wppath": "wp-content/uploads/2025/01/file1.jpg",
-			"permsn": "0644",
-			"size": 245760,
-			"lastmodunix": 1703097600,
-			"type": "image/jpeg",
-			"files": null,
-		},
-		{
-			"name": "file1.jpg",
-			"wppath": "wp-content/uploads/2025/01/file2.png",
-			"permsn": "0644",
-			"size": 245760,
-			"lastmodunix": 1703097600,
-			"type": "image/jpeg",
-			"files": null,
-		}
+    {
+      "name": "file1.jpg",
+      "success": true,
+      "data": {
+        "name": "file1.jpg",
+        "wppath": "/wp-content/uploads/2025/01/file1.jpg",
+        "permsn": "0644",
+        "size": 245760,
+        "lastmodunix": 1703097600,
+        "type": "f",
+        "files": null,
+        "mime": "image/jpeg"
+      },
+      "code": null,
+      "message": null
+    },
+    {
+      "name": "file2.png",
+      "success": true,
+      "data": {
+        "name": "file2.png",
+        "wppath": "/wp-content/uploads/2025/01/file2.png",
+        "permsn": "0644",
+        "size": 102400,
+        "lastmodunix": 1703097600,
+        "type": "f",
+        "files": null,
+        "mime": "image/png"
+      },
+      "code": null,
+      "message": null
+    }
   ]
 }
 ```
@@ -552,38 +588,51 @@ curl -X POST \
   "message": "Some files were uploaded successfully.",
   "data": [
     {
-			"name": "file1.jpg",
-			"wppath": "wp-content/uploads/2025/01/file1.jpg",
-			"permsn": "0644",
-			"size": 245760,
-			"lastmodunix": 1703097600,
-			"type": "image/jpeg",
-			"files": null,
-		},
+      "name": "file1.jpg",
+      "success": true,
+      "data": {
+        "name": "file1.jpg",
+        "wppath": "/wp-content/uploads/2025/01/file1.jpg",
+        "permsn": "0644",
+        "size": 245760,
+        "lastmodunix": 1703097600,
+        "type": "f",
+        "files": null,
+        "mime": "image/jpeg"
+      },
+      "code": null,
+      "message": null
+    },
     {
-      "code": "upload_failed",
-      "message": "File upload failed: Invalid file type.",
-      "data": null
+      "name": "tool.exe",
+      "success": false,
+      "data": null,
+      "code": "upload_error",
+      "message": "Sorry, you are not allowed to upload this file type."
     }
   ]
 }
 ```
 
-**Failed response example (500):**
+**Failed response example (400):**
 ```json
 {
-  "success": true,
-  "message": "Files upload failed.",
+  "success": false,
+  "message": "No files were uploaded.",
   "data": [
     {
-      "code": "upload_failed",
-      "message": "File upload failed: Invalid file type.",
-      "data": null
+      "name": "tool.exe",
+      "success": false,
+      "data": null,
+      "code": "upload_error",
+      "message": "Sorry, you are not allowed to upload this file type."
     },
     {
-      "code": "upload_failed",
-      "message": "File upload failed: Invalid file type.",
-      "data": null
+      "name": "notes.exe",
+      "success": false,
+      "data": null,
+      "code": "upload_error",
+      "message": "Sorry, you are not allowed to upload this file type."
     }
   ]
 }

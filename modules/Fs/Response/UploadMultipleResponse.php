@@ -4,52 +4,25 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
-use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
-use Usefulteam\FileExplorer\Modules\Fs\Dto\WpUploadResultData;
-use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
-use WP_Error;
+use Usefulteam\FileExplorer\Modules\Fs\Dto\UploadItemResultData;
 
+/**
+ * Response of the batch upload route.
+ *
+ * `success` is true when at least one file was uploaded (status 200 or 207); `data` lists one
+ * result per file, in input order, or is null when the request as a whole was refused.
+ */
 final readonly class UploadMultipleResponse
 {
 	/**
-	 * @param bool $success The response success status.
-	 * @param string $message The response message.
-	 * @param array<FsItemData|WP_Error>|WP_Error $data The response data.
+	 * @param bool                        $success Whether at least one file was uploaded.
+	 * @param string                      $message The response message.
+	 * @param UploadItemResultData[]|null $data    One result per file, or null.
 	 */
 	public function __construct(
 		public bool $success,
 		public string $message,
-		public array|WP_Error $data = [],
+		public ?array $data = null,
 	) {
-	}
-
-	/**
-	 * @param WpUploadMultipleResponse $response  The raw upload results (with absolute paths).
-	 * @param FileSystemService|null   $fsService Optional. Service used to make paths WP-relative. Default null.
-	 */
-	public static function fromWpUploadMultipleResponse( WpUploadMultipleResponse $response, ?FileSystemService $fsService = null ): self
-	{
-		/** @var array<FsItemData|WP_Error> $data */
-		$data = [];
-
-		if ( is_array( $response->data ) ) {
-			foreach ( $response->data as $item ) {
-				if ( $item instanceof WP_Error ) {
-					$data[] = $item;
-					continue;
-				}
-
-				if ( $item instanceof WpUploadResultData ) {
-					$data[] = FsItemData::fromWpUploadResultData( $item, $fsService );
-					continue;
-				}
-			}
-		}
-
-		return new self(
-			success: $response->success,
-			message: $response->message,
-			data: $data,
-		);
 	}
 }

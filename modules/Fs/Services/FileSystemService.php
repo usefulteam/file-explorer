@@ -591,6 +591,16 @@ final class FileSystemService
 	/**
 	 * Upload a file.
 	 *
+	 * The file goes to `$destination`, which must be an existing directory (404
+	 * `destination_not_found` if it's missing, 400 `not_a_directory` if it's a file; it is never
+	 * created), or to the default WordPress upload directory when `$destination` is null.
+	 *
+	 * Errors: 400 `no_file` / `invalid_file` for a missing or malformed file array; PHP upload
+	 * errors are mapped before WordPress runs (413 `file_too_large` for `UPLOAD_ERR_INI_SIZE` /
+	 * `UPLOAD_ERR_FORM_SIZE`, 400 for a partial or missing file, 500 for server-side failures);
+	 * a `wp_handle_upload()` refusal (file type, empty file...) is 400 `upload_error`, and its
+	 * failure to write the file is 500 `upload_error`.
+	 *
 	 * @see https://developer.wordpress.org/reference/functions/wp_handle_upload/
 	 * @see https://developer.wordpress.org/reference/functions/_wp_handle_upload/#parameters
 	 *
@@ -600,13 +610,13 @@ final class FileSystemService
 	 *     tmp_name: string,
 	 *     size: int,
 	 *     error: int
-	 * }|null $file The file to upload.
+	 * }|null $file The file to upload (one entry of the request's file params), or null if none was sent.
 	 * @param string|null $destination WP-relative path of the destination directory,
 	 *                                 or null to use the default WordPress upload directory.
 	 *
 	 * @return WpUploadResultData|WP_Error
 	 */
-	public function upload( array $file, ?string $destination = null ): WpUploadResultData|WP_Error
+	public function upload( ?array $file, ?string $destination = null ): WpUploadResultData|WP_Error
 	{
 		$denied = Capabilities::check( Capabilities::WRITE );
 
@@ -622,47 +632,301 @@ final class FileSystemService
 			);
 		}
 
-		$use_custom_upload_dir = false;
+		$file = self::normalizeUploadedFile( $file );
 
-		if ( $destination !== null ) {
-			$destination = $this->resolve( $destination );
-
-			if ( $destination instanceof WP_Error ) {
-				return $destination;
-			}
-
-			$use_custom_upload_dir = true;
+		if ( $file === null ) {
+			return new WP_Error(
+				code: 'invalid_file',
+				message: 'The uploaded file is malformed. Send one file in the "file" field.',
+				data: ['status' => 400]
+			);
 		}
 
-		if ( !function_exists( 'wp_handle_upload' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
+		$destination = $this->uploadDestination( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
 		}
 
-		/**
-		 * @var array{
-		 *     name: string,
-		 *     type: string,
-		 *     tmp_name: string,
-		 *     size: int,
-		 *     error: int
-		 * } $file
-		 */
-		$file = $_FILES['file'];
+		return $this->withUploadDir(
+			$destination,
+			fn (): WpUploadResultData|WP_Error => $this->handleUpload( $file, $destination ),
+		);
+	}
 
-		$denied = $this->checkUploadName( (string) ( $file['name'] ?? '' ), $use_custom_upload_dir ? $destination : null );
+	/**
+	 * Upload multiple files.
+	 *
+	 * Takes the request's `files` entry in PHP's multi-file shape (`files[]` fields:
+	 * `['name' => [...], 'type' => [...], 'tmp_name' => [...], 'error' => [...], 'size' => [...]]`);
+	 * a single file sent as `files` (scalar values) is accepted too. Each file is uploaded like
+	 * `upload()`; a failure only fails that file.
+	 *
+	 * At most `file_explorer_upload_max_files` files (default 50) per request: 413 `too_many_files`.
+	 *
+	 * @param array<string, mixed> $files       The `files` entry of the request's file params.
+	 * @param string|null          $destination WP-relative path of the destination directory,
+	 *                                          or null to use the default WordPress upload directory.
+	 *
+	 * @return array<int, WpUploadResultData|WP_Error>|WP_Error One result per file, in input order
+	 *                                                          (same order as `normalizeUploadedFiles()`),
+	 *                                                          or WP_Error if the request as a whole is refused.
+	 */
+	public function uploadMultiple( array $files, ?string $destination = null ): array|WP_Error
+	{
+		$denied = Capabilities::check( Capabilities::WRITE );
 
 		if ( $denied instanceof WP_Error ) {
 			return $denied;
 		}
 
-		if ( $use_custom_upload_dir ) {
-			$this->uploadDir = $destination;
-
-			// Override upload directory for wp_handle_upload
-			add_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
+		if ( empty( $files ) ) {
+			return new WP_Error(
+				code: 'no_files',
+				message: 'No files uploaded.',
+				data: ['status' => 400],
+			);
 		}
 
-		$overrides = ['test_form' => false];
+		$normalized = self::normalizeUploadedFiles( $files );
+
+		if ( $normalized === null ) {
+			return new WP_Error(
+				code: 'invalid_files',
+				message: 'The uploaded files are malformed. Send them as "files[]" fields.',
+				data: ['status' => 400],
+			);
+		}
+
+		if ( $normalized === [] ) {
+			return new WP_Error(
+				code: 'no_files',
+				message: 'No files uploaded.',
+				data: ['status' => 400],
+			);
+		}
+
+		$max_files = $this->maxUploadFiles();
+
+		if ( count( $normalized ) > $max_files ) {
+			return new WP_Error(
+				code: 'too_many_files',
+				message: "Too many files: at most $max_files can be uploaded per request.",
+				data: ['status' => 413],
+			);
+		}
+
+		$destination = $this->uploadDestination( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
+		}
+
+		return $this->withUploadDir(
+			$destination,
+			fn (): array => array_map(
+				fn ( array $file ): WpUploadResultData|WP_Error => $this->handleUpload( $file, $destination ),
+				$normalized,
+			),
+		);
+	}
+
+	/**
+	 * Validate one uploaded file array (a file-params entry for a single file).
+	 *
+	 * @param array<mixed> $file
+	 *
+	 * @return array{name: string, type: string, tmp_name: string, error: int, size: int}|null
+	 *         Null if a key is missing or has the wrong type (e.g. `file[]` sent to the single route).
+	 */
+	public static function normalizeUploadedFile( array $file ): ?array
+	{
+		foreach ( [ 'name', 'tmp_name' ] as $key ) {
+			if ( ! isset( $file[ $key ] ) || ! is_string( $file[ $key ] ) ) {
+				return null;
+			}
+		}
+
+		if ( ! isset( $file['error'] ) || ! is_numeric( $file['error'] ) ) {
+			return null;
+		}
+
+		return [
+			'name'     => $file['name'],
+			'type'     => isset( $file['type'] ) && is_string( $file['type'] ) ? $file['type'] : '',
+			'tmp_name' => $file['tmp_name'],
+			'error'    => (int) $file['error'],
+			'size'     => isset( $file['size'] ) && is_numeric( $file['size'] ) ? (int) $file['size'] : 0,
+		];
+	}
+
+	/**
+	 * Split PHP's multi-file shape (`files[]`) into single-file arrays.
+	 *
+	 * @param array<mixed> $files The `files` entry of the request's file params.
+	 *
+	 * @return list<array{name: string, type: string, tmp_name: string, error: int, size: int}>|null
+	 *         In input order, or null if the shape is invalid (missing keys, mismatched lengths,
+	 *         nested arrays).
+	 */
+	public static function normalizeUploadedFiles( array $files ): ?array
+	{
+		$keys = [ 'name', 'type', 'tmp_name', 'error', 'size' ];
+
+		// A single file sent as `files` instead of `files[]`.
+		if ( isset( $files['name'] ) && ! is_array( $files['name'] ) ) {
+			$file = self::normalizeUploadedFile( $files );
+
+			return $file === null ? null : [ $file ];
+		}
+
+		foreach ( $keys as $key ) {
+			if ( ! isset( $files[ $key ] ) || ! is_array( $files[ $key ] ) ) {
+				return null;
+			}
+		}
+
+		$indexes = array_keys( $files['name'] );
+
+		foreach ( $keys as $key ) {
+			if ( array_keys( $files[ $key ] ) !== $indexes ) {
+				return null;
+			}
+		}
+
+		/** @var list<array{name: string, type: string, tmp_name: string, error: int, size: int}> $normalized */
+		$normalized = [];
+
+		foreach ( $indexes as $i ) {
+			$file = [];
+
+			foreach ( $keys as $key ) {
+				$file[ $key ] = $files[ $key ][ $i ];
+			}
+
+			$file = self::normalizeUploadedFile( $file );
+
+			if ( $file === null ) {
+				return null;
+			}
+
+			$normalized[] = $file;
+		}
+
+		return $normalized;
+	}
+
+	/**
+	 * Maximum number of files per batch upload, filterable with `file_explorer_upload_max_files`.
+	 */
+	private function maxUploadFiles(): int
+	{
+		/**
+		 * Filters the maximum number of files accepted by one batch upload request.
+		 *
+		 * @param int $max_files Default 50.
+		 */
+		$max_files = apply_filters( 'file_explorer_upload_max_files', 50 );
+
+		return is_numeric( $max_files ) && (int) $max_files > 0 ? (int) $max_files : 50;
+	}
+
+	/**
+	 * Resolve and check an upload destination directory.
+	 *
+	 * @param string|null $destination WP-relative path, or null for the default upload directory.
+	 *
+	 * @return string|null|WP_Error Resolved absolute directory, null for the default one, or WP_Error
+	 *                              (sandbox errors, 404 `destination_not_found`, 400 `not_a_directory`).
+	 */
+	private function uploadDestination( ?string $destination ): string|null|WP_Error
+	{
+		if ( $destination === null ) {
+			return null;
+		}
+
+		$destination = $this->resolve( $destination );
+
+		if ( $destination instanceof WP_Error ) {
+			return $destination;
+		}
+
+		if ( ! $this->wpfs->exists( $destination ) ) {
+			return new WP_Error(
+				code: 'destination_not_found',
+				message: 'The destination directory does not exist.',
+				data: ['status' => 404]
+			);
+		}
+
+		if ( ! $this->wpfs->is_dir( $destination ) ) {
+			return new WP_Error(
+				code: 'not_a_directory',
+				message: 'The destination is not a directory.',
+				data: ['status' => 400]
+			);
+		}
+
+		return $destination;
+	}
+
+	/**
+	 * Run `$upload` with the `upload_dir` filter pointing at `$destination` (when given); the
+	 * filter is always removed afterwards, even if `$upload` throws.
+	 *
+	 * @template T
+	 *
+	 * @param string|null   $destination Resolved absolute directory, or null for the default one.
+	 * @param callable(): T $upload
+	 *
+	 * @return T
+	 */
+	private function withUploadDir( ?string $destination, callable $upload ): mixed
+	{
+		if ( ! function_exists( 'wp_handle_upload' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+
+		if ( $destination === null ) {
+			return $upload();
+		}
+
+		$this->uploadDir = $destination;
+		add_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
+
+		try {
+			return $upload();
+		} finally {
+			remove_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
+			$this->uploadDir = null;
+		}
+	}
+
+	/**
+	 * Upload one file (shared by `upload()` and `uploadMultiple()`); the `upload_dir` filter is
+	 * already in place.
+	 *
+	 * Mime types: `wp_handle_upload()` with `test_form => false` still runs `test_type`, so the
+	 * WordPress mime allow-list applies, except for users with `unfiltered_upload`, who bypass it.
+	 * That's why `PathPolicy`'s blocked extensions are checked both before (`checkUploadName()`)
+	 * and after the upload, on the final file name (`checkUploadedFile()`).
+	 *
+	 * @param array{name: string, type: string, tmp_name: string, error: int, size: int} $file
+	 * @param string|null $destination Resolved absolute directory, or null for the default one.
+	 */
+	private function handleUpload( array $file, ?string $destination ): WpUploadResultData|WP_Error
+	{
+		$php_error = $this->phpUploadError( $file['error'] );
+
+		if ( $php_error instanceof WP_Error ) {
+			return $php_error;
+		}
+
+		$denied = $this->checkUploadName( $file['name'], $destination );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
+		}
 
 		/**
 		 * @var array{
@@ -673,20 +937,15 @@ final class FileSystemService
 		 *     error: string
 		 * } $result
 		 */
-		$result = wp_handle_upload( $file, $overrides );
-
-		if ( $use_custom_upload_dir ) {
-			$this->uploadDir = null;
-
-			// Remove the filter
-			remove_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
-		}
+		$result = wp_handle_upload( $file, ['test_form' => false] );
 
 		if ( isset( $result['error'] ) ) {
+			$message = (string) $result['error'];
+
 			return new WP_Error(
 				code: 'upload_error',
-				message: $this->scrubPaths( $result['error'] ),
-				data: ['status' => 500]
+				message: $this->scrubPaths( $message ),
+				data: ['status' => $this->isServerUploadError( $message ) ? 500 : 400]
 			);
 		}
 
@@ -697,6 +956,46 @@ final class FileSystemService
 		}
 
 		return WpUploadResultData::fromArray( $result );
+	}
+
+	/**
+	 * Map a PHP upload error code (the file array's `error`) to a WP_Error with a fitting status.
+	 *
+	 * WordPress checks it too, but only with generic messages and no status, so it's done here first.
+	 */
+	private function phpUploadError( int $code ): ?WP_Error
+	{
+		[ $error_code, $message, $status ] = match ( $code ) {
+			UPLOAD_ERR_OK         => [ null, '', 0 ],
+			UPLOAD_ERR_INI_SIZE,
+			UPLOAD_ERR_FORM_SIZE  => [ 'file_too_large', 'The uploaded file exceeds the maximum upload size.', 413 ],
+			UPLOAD_ERR_PARTIAL    => [ 'upload_partial', 'The file was only partially uploaded.', 400 ],
+			UPLOAD_ERR_NO_FILE    => [ 'no_file', 'No file uploaded.', 400 ],
+			UPLOAD_ERR_NO_TMP_DIR => [ 'upload_error', 'The server has no temporary folder for uploads.', 500 ],
+			UPLOAD_ERR_CANT_WRITE => [ 'upload_error', 'The server failed to write the file to disk.', 500 ],
+			UPLOAD_ERR_EXTENSION  => [ 'upload_error', 'A PHP extension stopped the upload.', 500 ],
+			default               => [ 'upload_error', 'Unknown upload error.', 400 ],
+		};
+
+		return $error_code === null ? null : new WP_Error( $error_code, $message, ['status' => $status] );
+	}
+
+	/**
+	 * Whether a `wp_handle_upload()` error is the server's fault (it couldn't create the
+	 * directory or move the file) rather than a refusal of the file.
+	 *
+	 * `wp_handle_upload()` returns only a (translated) message, so this matches the core strings;
+	 * any other message (type not allowed, empty file, size...) is treated as a client error.
+	 */
+	private function isServerUploadError( string $message ): bool
+	{
+		foreach ( [ 'could not be moved', 'Unable to create directory', 'Could not write file', 'could not be written' ] as $needle ) {
+			if ( stripos( $message, $needle ) !== false ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -748,7 +1047,11 @@ final class FileSystemService
 	}
 
 	/**
-	 * Custom upload directory callback.
+	 * Custom upload directory callback (`upload_dir` filter, attached by `withUploadDir()`).
+	 *
+	 * `subdir` is empty, so no year/month folder is added. The URL comes from `pathToUrl()`,
+	 * i.e. `site_url()` plus the WP-relative path, which is right for WordPress in a
+	 * subdirectory too (`site_url()` points at `ABSPATH`).
 	 *
 	 * @param array{
 	 *   path: string,
@@ -770,7 +1073,8 @@ final class FileSystemService
 		$upload_dir_url = $this->pathToUrl( $this->uploadDir );
 
 		if ( ! $upload_dir_url ) {
-			return $uploads;
+			// Never fall back to the default directory: make wp_handle_upload() fail instead.
+			return [ 'error' => 'The destination directory has no URL.' ] + $uploads;
 		}
 
 		return [
@@ -781,115 +1085,6 @@ final class FileSystemService
 			'baseurl' => $upload_dir_url,
 			'error'   => false
 		];
-	}
-
-	/**
-	 * Upload multiple files.
-	 *
-	 * @param array{
-	 *     name: string,
-	 *     type: string,
-	 *     tmp_name: string,
-	 *     size: int,
-	 *     error: int
-	 * }[] $files
-	 * @param string|null $destination WP-relative path of the destination directory,
-	 *                                 or null to use the default WordPress upload directory.
-	 *
-	 * @return array<WpUploadResultData|WP_Error>|WP_Error
-	 */
-	public function uploadMultiple( array $files, ?string $destination = null ): array|WP_Error
-	{
-		$denied = Capabilities::check( Capabilities::WRITE );
-
-		if ( $denied instanceof WP_Error ) {
-			return $denied;
-		}
-
-		if ( empty( $files ) ) {
-			return new WP_Error(
-				code: 'no_files',
-				message: 'No files uploaded.',
-				data: ['status' => 400],
-			);
-		}
-
-		$use_custom_upload_dir = false;
-
-		if ( $destination !== null ) {
-			$destination = $this->resolve( $destination );
-
-			if ( $destination instanceof WP_Error ) {
-				return $destination;
-			}
-
-			$use_custom_upload_dir = true;
-		}
-
-		if ( !function_exists( 'wp_handle_upload' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-		}
-
-		if ( $use_custom_upload_dir ) {
-			$this->uploadDir = $destination;
-
-			// Override upload directory for wp_handle_upload
-			add_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
-		}
-
-		/** @var array<WpUploadResultData|WP_Error> $results */
-		$results = [];
-
-		$overrides = ['test_form' => false];
-
-		foreach ( $files['name'] as $i => $name ) {
-			$single_file = [
-				'name'     => $files['name'][$i],
-				'type'     => $files['type'][$i],
-				'tmp_name' => $files['tmp_name'][$i],
-				'error'    => $files['error'][$i],
-				'size'     => $files['size'][$i],
-			];
-
-			$denied = $this->checkUploadName( (string) $name, $use_custom_upload_dir ? $destination : null );
-
-			if ( $denied instanceof WP_Error ) {
-				$results[] = $denied;
-				continue;
-			}
-
-			/**
-			 * @var array{
-			 *     file: string,
-			 *     url: string,
-			 *     type: string
-			 * }|array{
-			 *     error: string
-			 * } $result
-			 */
-			$result = wp_handle_upload( $single_file, $overrides );
-
-			if ( isset( $result['error'] ) ) {
-				$results[] = new WP_Error(
-					code: 'upload_error',
-					message: $this->scrubPaths( $result['error'] ),
-					data: ['status' => 500]
-				);
-				continue;
-			}
-
-			$denied    = $this->checkUploadedFile( $result['file'] );
-			$results[] = $denied instanceof WP_Error ? $denied : WpUploadResultData::fromArray( $result );
-		}
-
-		if ( $use_custom_upload_dir ) {
-			$this->uploadDir = null;
-
-			// Remove the filter
-			remove_filter( 'upload_dir', [ $this, 'customUploadDir' ] );
-		}
-
-		return $results;
 	}
 
 	/**

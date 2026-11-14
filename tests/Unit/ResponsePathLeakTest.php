@@ -8,8 +8,6 @@ use Brain\Monkey\Functions;
 use Usefulteam\FileExplorer\Api\Controllers\FileSystemController;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpUploadResultData;
-use Usefulteam\FileExplorer\Modules\Fs\Response\UploadMultipleResponse;
-use Usefulteam\FileExplorer\Modules\Fs\Response\WpUploadMultipleResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
 use WP_REST_Request;
@@ -145,24 +143,37 @@ final class ResponsePathLeakTest extends TestCase
 
 	public function testMultipleUploadResponseDoesNotLeak(): void
 	{
-		$this->makeTree( [ 'wp-content' => [ 'uploads' => [ 'a.txt' => 'a' ] ] ] );
+		Functions\when( 'wp_handle_upload' )->alias(
+			static function ( array $file ): array {
+				if ( $file['name'] === 'bad.txt' ) {
+					return [ 'error' => 'The uploaded file could not be moved to ' . ABSPATH . 'wp-content/uploads.' ];
+				}
 
-		$response = UploadMultipleResponse::fromWpUploadMultipleResponse(
-			new WpUploadMultipleResponse(
-				success: true,
-				message: 'ok',
-				data: [
-					new WpUploadResultData( file: ABSPATH . 'wp-content/uploads/a.txt', url: 'https://example.test/a.txt', type: 'text/plain' ),
-					new WP_Error( 'upload_error', 'Failed.', [ 'status' => 500 ] ),
-				],
-			),
-			$this->service,
+				file_put_contents( ABSPATH . 'wp-content/uploads/a.txt', 'a' );
+
+				return [ 'file' => ABSPATH . 'wp-content/uploads/a.txt', 'url' => 'https://example.test/a.txt', 'type' => 'text/plain' ];
+			}
 		);
 
+		$request = $this->request( [] );
+		$request->set_file_params( [ 'files' => [
+			'name'     => [ 'a.txt', 'bad.txt' ],
+			'type'     => [ 'text/plain', 'text/plain' ],
+			'tmp_name' => [ '/tmp/a', '/tmp/b' ],
+			'error'    => [ 0, 0 ],
+			'size'     => [ 1, 1 ],
+		] ] );
+
+		$response = $this->controller->uploadMultiple( $request );
+
+		$this->assertSame( 207, $response->get_status() );
 		$this->assertNoAbsolutePath( $response );
-		$this->assertSame( '/wp-content/uploads/a.txt', $response->data[0]->wppath );
-		$this->assertSame( 'f', $response->data[0]->type );
-		$this->assertSame( 'text/plain', $response->data[0]->mime );
+
+		$item = $response->get_data()->data[0]->data;
+
+		$this->assertSame( '/wp-content/uploads/a.txt', $item->wppath );
+		$this->assertSame( 'f', $item->type );
+		$this->assertSame( 'text/plain', $item->mime );
 	}
 
 	public function testExtractResponseDirIsWpRelative(): void
@@ -258,7 +269,7 @@ final class ResponsePathLeakTest extends TestCase
 	}
 
 	/**
-	 * Request with `$_FILES['file']` as its file params (the service still reads `$_FILES`; task 12).
+	 * Request with `$_FILES['file']` as its file params.
 	 */
 	private function uploadRequest(): WP_REST_Request
 	{
