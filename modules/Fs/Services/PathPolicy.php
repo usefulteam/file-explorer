@@ -7,7 +7,7 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 use WP_Error;
 
 /**
- * What may be changed or created inside the sandbox, on top of `FileSystemService::resolve()`.
+ * What may be changed or created inside the sandbox, on top of `PathSandbox::resolve()`.
  *
  * Two lists:
  * - **Protected paths** can be listed but never written, overwritten, deleted, renamed, moved or
@@ -23,14 +23,19 @@ use WP_Error;
  *   some Apache setups), and so does a leading-dot name (`.htaccess`). Filterable with
  *   `file_explorer_blocked_extensions`.
  *
+ * On top of those, files that usually hold secrets (`wp-config.php` and `.env`, with their backup
+ * and per-environment variants) can't be copied, moved, renamed or archived anywhere in the root,
+ * so they can't end up under a readable name (see `checkReadInto()`).
+ *
  * Both filters can only **add** entries. Removing defaults ("god mode") also needs the
  * `file_explorer_god_mode` filter to return true, and is impossible while `DISALLOW_FILE_EDIT`
  * is true. In god mode anyone with the plugin's capability can run PHP on the server.
  *
  * Paths and names are compared case-insensitively, with each segment's trailing dots and
  * spaces and any `:stream` suffix removed, so Windows aliases such as `WP-CONFIG.PHP`,
- * `wp-config.php.` and `wp-config.php::$DATA` match too. An existing path is also checked
- * through its `realpath()`, which catches symlinks and 8.3 short names.
+ * `wp-config.php.` and `wp-config.php::$DATA` match too. A path is also checked through the
+ * `realpath()` of its longest existing part, which catches symlinks and 8.3 short names, also for
+ * a new item inside a symlinked directory.
  */
 final class PathPolicy
 {
@@ -44,12 +49,15 @@ final class PathPolicy
 		'.htaccess',
 		'.user.ini',
 		'php.ini',
+		'web.config',
 	];
 
 	/** @var string[] */
 	public const array DEFAULT_BLOCKED_EXTENSIONS = [
-		'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'phar', 'pht', 'phps',
-		'cgi', 'pl', 'py', 'asp', 'aspx', 'jsp', 'sh', 'htaccess', 'user.ini',
+		'php', 'php3', 'php4', 'php5', 'php6', 'php7', 'php8', 'phtml', 'phtm', 'phar', 'pht', 'phps',
+		'cgi', 'fcgi', 'pl', 'py', 'rb', 'sh', 'shtml', 'shtm', 'stm',
+		'asp', 'aspx', 'asa', 'asax', 'ascx', 'ashx', 'asmx', 'cdx', 'cer', 'cshtml', 'vbhtml',
+		'jsp', 'jspx', 'cfm', 'cfc', 'htaccess', 'user.ini',
 	];
 
 	/** @var string[]|null Normalized protected entries, built on first use. */
@@ -82,7 +90,13 @@ final class PathPolicy
 	 */
 	public function checkModify( string $path, bool $includeContents = false ): true|WP_Error
 	{
-		if ( $this->isProtected( $path ) || $this->isRoot( $path ) || ( $includeContents && $this->containsProtected( $path ) ) ) {
+		$candidates = $this->candidates( $path );
+
+		if (
+			$this->anyProtected( $candidates )
+			|| $this->anyRoot( $candidates )
+			|| ( $includeContents && $this->anyContainsProtected( $candidates ) )
+		) {
 			return $this->protectedError( $path );
 		}
 
@@ -98,7 +112,9 @@ final class PathPolicy
 	 */
 	public function checkCreate( string $path ): true|WP_Error
 	{
-		if ( $this->isProtected( $path ) || $this->isRoot( $path ) ) {
+		$candidates = $this->candidates( $path );
+
+		if ( $this->anyProtected( $candidates ) || $this->anyRoot( $candidates ) ) {
 			return $this->protectedError( $path );
 		}
 
@@ -112,8 +128,10 @@ final class PathPolicy
 	}
 
 	/**
-	 * Refuse reading the contents of `$path` into another file (copy source, archive source):
-	 * `wp-config.php` and any directory that contains it.
+	 * Refuse making the contents of `$path` available under another path (the source of a copy,
+	 * move, rename or archive): the root, and files that usually hold secrets (`isSecretFile()`).
+	 *
+	 * For a directory, also run `checkTreeReadInto()` on its contents.
 	 *
 	 * @param string $path Resolved absolute path.
 	 *
@@ -121,13 +139,46 @@ final class PathPolicy
 	 */
 	public function checkReadInto( string $path ): true|WP_Error
 	{
-		$refused = array_any(
-			$this->candidates( $path ),
-			fn ( string $candidate ): bool => $this->isParentWpConfig( $candidate )
-				|| in_array( $this->toWpPath( $candidate ), [ '/', '/wp-config.php' ], true ),
-		);
+		$candidates = $this->candidates( $path );
 
-		return $refused ? $this->protectedError( $path ) : true;
+		$refused = $this->anyRoot( $candidates )
+			|| ( ! is_dir( $path ) && array_any( $candidates, static fn ( string $candidate ): bool => self::isSecretFile( basename( $candidate ) ) ) );
+
+		return $refused ? $this->secretError( $path ) : true;
+	}
+
+	/**
+	 * `checkReadInto()` for everything inside a directory.
+	 *
+	 * @param array<string, 'd'|'f'|'l'> $tree `TreeScanner::scan()` of the directory.
+	 *
+	 * @return true|WP_Error 403 `protected_path`.
+	 */
+	public function checkTreeReadInto( array $tree ): true|WP_Error
+	{
+		foreach ( $tree as $rel => $type ) {
+			$name = basename( (string) $rel );
+
+			if ( $type === 'f' && self::isSecretFile( $name ) ) {
+				return $this->secretError( $name );
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a file with this name usually holds credentials: `wp-config.php` or `.env`, including
+	 * variants such as `wp-config.php.bak` or `.env.local`, but not templates (`.env.example`).
+	 *
+	 * @param string $name File name (a single segment).
+	 */
+	public static function isSecretFile( string $name ): bool
+	{
+		$name = self::normalizeSegment( $name );
+
+		return preg_match( '/^(?:wp-config\.php|\.env(?![a-z0-9_]))/', $name ) === 1
+			&& preg_match( '/^\.env\.(?:example|sample|dist|template)$/', $name ) !== 1;
 	}
 
 	/**
@@ -137,8 +188,39 @@ final class PathPolicy
 	 */
 	public function isProtected( string $path ): bool
 	{
+		return $this->anyProtected( $this->candidates( $path ) );
+	}
+
+	/**
+	 * `isProtected()` for many paths inside one directory, relative to it.
+	 *
+	 * If the directory doesn't exist yet, nothing inside it does, so its canonical form is looked up
+	 * once instead of once per path.
+	 *
+	 * @param string $dir Resolved absolute directory.
+	 *
+	 * @return \Closure(string): bool Takes a path relative to `$dir`.
+	 */
+	public function protectedMatcher( string $dir ): \Closure
+	{
+		if ( file_exists( $dir ) || is_link( $dir ) ) {
+			return fn ( string $rel ): bool => $this->isProtected( "$dir/$rel" );
+		}
+
+		$candidates = $this->candidates( $dir );
+
+		return fn ( string $rel ): bool => $this->anyProtected(
+			array_map( static fn ( string $candidate ): string => "$candidate/$rel", $candidates )
+		);
+	}
+
+	/**
+	 * @param string[] $candidates From `candidates()`.
+	 */
+	private function anyProtected( array $candidates ): bool
+	{
 		return array_any(
-			$this->candidates( $path ),
+			$candidates,
 			function ( string $candidate ): bool {
 				$wp = $this->toWpPath( $candidate );
 
@@ -156,7 +238,15 @@ final class PathPolicy
 	 */
 	public function containsProtected( string $path ): bool
 	{
-		foreach ( $this->candidates( $path ) as $candidate ) {
+		return $this->anyContainsProtected( $this->candidates( $path ) );
+	}
+
+	/**
+	 * @param string[] $candidates From `candidates()`.
+	 */
+	private function anyContainsProtected( array $candidates ): bool
+	{
+		foreach ( $candidates as $candidate ) {
 			$wp = $this->toWpPath( $candidate );
 
 			if ( $wp === null ) {
@@ -210,13 +300,26 @@ final class PathPolicy
 	}
 
 	/**
+	 * The first WP_Error among policy check results, or null if all passed.
+	 */
+	public static function firstError( true|WP_Error ...$results ): ?WP_Error
+	{
+		return array_find( $results, static fn ( true|WP_Error $result ): bool => $result instanceof WP_Error );
+	}
+
+	/**
 	 * A 403 `blocked_file_type` error.
 	 */
 	public static function blockedError( string $name, string $extension ): WP_Error
 	{
 		return new WP_Error(
 			code: 'blocked_file_type',
-			message: "Creating \"$name\" is not allowed: \".$extension\" files can be executed or configure the server.",
+			message: sprintf(
+				/* translators: 1: file name, 2: file extension */
+				__( 'Creating "%1$s" is not allowed: ".%2$s" files can be executed or configure the server.', 'file-explorer' ),
+				$name,
+				$extension,
+			),
 			data: ['status' => 403]
 		);
 	}
@@ -422,24 +525,33 @@ final class PathPolicy
 	}
 
 	/**
-	 * `$path` itself plus, if it exists, its canonical form (symlinks, 8.3 short names).
+	 * `$path` itself plus its canonical form: the `realpath()` of its longest existing part
+	 * (symlinks, 8.3 short names) followed by the part that doesn't exist yet.
 	 *
 	 * @return string[] Normalized absolute paths without trailing slash.
 	 */
 	private function candidates( string $path ): array
 	{
-		$path       = rtrim( wp_normalize_path( $path ), '/' );
-		$candidates = [ $path ];
+		$path   = rtrim( wp_normalize_path( $path ), '/' );
+		$probe  = $path;
+		$suffix = '';
 
-		if ( file_exists( $path ) ) {
-			$real = realpath( $path );
+		while ( ! file_exists( $probe ) && ! is_link( $probe ) ) {
+			$slash = strrpos( $probe, '/' );
 
-			if ( $real !== false ) {
-				$candidates[] = rtrim( wp_normalize_path( $real ), '/' );
+			if ( $slash === false || $slash === 0 ) {
+				return [ $path ];
 			}
+
+			$suffix = substr( $probe, $slash ) . $suffix;
+			$probe  = substr( $probe, 0, $slash );
 		}
 
-		return array_unique( $candidates );
+		$real = realpath( $probe );
+
+		return $real === false
+			? [ $path ]
+			: array_values( array_unique( [ $path, rtrim( wp_normalize_path( $real ), '/' ) . $suffix ] ) );
 	}
 
 	/**
@@ -465,9 +577,12 @@ final class PathPolicy
 		return null;
 	}
 
-	private function isRoot( string $path ): bool
+	/**
+	 * @param string[] $candidates From `candidates()`.
+	 */
+	private function anyRoot( array $candidates ): bool
 	{
-		return array_any( $this->candidates( $path ), fn ( string $candidate ): bool => $this->toWpPath( $candidate ) === '/' );
+		return array_any( $candidates, fn ( string $candidate ): bool => $this->toWpPath( $candidate ) === '/' );
 	}
 
 	/**
@@ -475,20 +590,38 @@ final class PathPolicy
 	 */
 	private function isParentWpConfig( string $path ): bool
 	{
+		if ( self::normalizeSegment( basename( $path ) ) !== 'wp-config.php' ) {
+			return false;
+		}
+
 		$dir = strtolower( wp_normalize_path( dirname( $path ) ) );
 
-		return self::normalizeSegment( basename( $path ) ) === 'wp-config.php'
-			&& (
-				$dir === strtolower( wp_normalize_path( dirname( $this->basePath ) ) )
-				|| $dir === strtolower( wp_normalize_path( dirname( $this->realBasePath ) ) )
-			);
+		return $dir === strtolower( wp_normalize_path( dirname( $this->basePath ) ) )
+			|| $dir === strtolower( wp_normalize_path( dirname( $this->realBasePath ) ) );
+	}
+
+	private function secretError( string $path ): WP_Error
+	{
+		return new WP_Error(
+			code: 'protected_path',
+			message: sprintf(
+				/* translators: %s: file name */
+				__( '"%s" may contain secrets and cannot be copied, moved, renamed or archived.', 'file-explorer' ),
+				basename( $path ),
+			),
+			data: ['status' => 403]
+		);
 	}
 
 	private function protectedError( string $path ): WP_Error
 	{
 		return new WP_Error(
 			code: 'protected_path',
-			message: '"' . basename( $path ) . '" is protected and cannot be changed.',
+			message: sprintf(
+				/* translators: %s: file or directory name */
+				__( '"%s" is protected and cannot be changed.', 'file-explorer' ),
+				basename( $path ),
+			),
 			data: ['status' => 403]
 		);
 	}

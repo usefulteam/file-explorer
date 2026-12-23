@@ -198,9 +198,7 @@ final class CopyMoveDeleteTest extends TestCase
 	{
 		$this->makeTree( [ 'outside-target' => [ 'secret.txt' => 's' ] ], FE_TESTS_RUN_DIR );
 
-		if ( ! @symlink( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/a/sub/link' ) ) {
-			$this->markTestSkipped( 'Cannot create symlinks here.' );
-		}
+		$this->linkDirOrSkip( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/a/sub/link' );
 
 		$result = $this->service->copy( '/wp-content/a', '/wp-content/c' );
 
@@ -301,9 +299,7 @@ final class CopyMoveDeleteTest extends TestCase
 	{
 		$this->makeTree( [ 'outside-target' => [ 'secret.txt' => 's' ] ], FE_TESTS_RUN_DIR );
 
-		if ( ! @symlink( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/a/sub/link' ) ) {
-			$this->markTestSkipped( 'Cannot create symlinks here.' );
-		}
+		$this->linkDirOrSkip( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/a/sub/link' );
 
 		$this->assertTrue( $this->service->delete( '/wp-content/a', recursive: true ) );
 		$this->assertDirectoryDoesNotExist( ABSPATH . 'wp-content/a' );

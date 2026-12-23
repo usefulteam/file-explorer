@@ -54,7 +54,7 @@ Security is the **top priority**: this plugin gives write access to the whole Wo
 - Follow the principle of least privilege
 
 ### Safety rails that must not be bypassed or weakened
-- **Path sandbox**: every public `FileSystemService` method takes WP-relative paths and resolves them through `resolve()`, the single sandbox check. Never touch the filesystem with a path that skipped it.
+- **Path sandbox**: every public `FileSystemService` method takes WP-relative paths and resolves them through `PathSandbox::resolve()`, the single sandbox check. Never touch the filesystem with a path that skipped it.
 - **Capabilities**: authorisation lives only in `Modules\Fs\Services\Capabilities`. It runs in each route's `permission_callback` and again inside the service (defence in depth). Keep both.
 - **`PathPolicy`**: protected paths (`wp-config.php`, `.htaccess`, core files, this plugin's directory, …) and blocked executable extensions. New write operations must go through it.
 - **`DISALLOW_FILE_MODS`** makes the plugin read-only. Respect it for every non-listing operation.
@@ -85,7 +85,7 @@ If a task seems to require relaxing any of these, stop and ask the user first.
 - Maintain consistency with existing code patterns.
 
 ### 2. File Size
-- `FileSystemService.php` is already very large (3,000+ lines). **Don't add new feature areas to it.** Put new, separable logic in its own class under `modules/Fs/Services/` (like `PathPolicy` and `Capabilities`) and inject or call it from the service.
+- `FileSystemService.php` is already very large (about 1,900 lines). **Don't add new feature areas to it.** Put new, separable logic in its own class under `modules/Fs/Services/` (like `PathPolicy`, `ArchiveCreator` and `ArchiveExtractor`) and inject or call it from the service.
 - Aim to keep other source files under ~600 lines.
 
 ### 3. Performance
@@ -194,6 +194,7 @@ composer analyse   # PHPStan level 6, no baseline
 
 ```
 file-explorer/
+├── .github/workflows/        # CI: tests + PHPStan on Linux and Windows
 ├── .agents/
 │   ├── skills/               # Task-specific agent skills & workflows
 │   └── tasks/                # Multi-session task plans (e.g. codebase-hardening)
@@ -205,7 +206,8 @@ file-explorer/
 │   ├── Fs/
 │   │   ├── Dto/              # final readonly result DTOs
 │   │   ├── Response/         # Fs response envelopes
-│   │   ├── Services/         # FileSystemService, PathPolicy, Capabilities
+│   │   ├── Services/         # FileSystemService (public API), PathSandbox, PathPolicy, Capabilities,
+│   │   │                     #   ArchiveCreator, ExtractionPlanner, ArchiveExtractor, TreeScanner, MessageFormat
 │   │   └── FsSetup.php       # Module bootstrap (wires ApiRoutes)
 │   └── Spa/                  # Future admin UI (stub)
 ├── tests/

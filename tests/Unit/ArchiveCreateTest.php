@@ -86,9 +86,9 @@ final class ArchiveCreateTest extends TestCase
 
 	public function testFilesAreStreamedNotLoadedIntoMemory(): void
 	{
-		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/modules/Fs/Services/FileSystemService.php' );
+		$source = (string) file_get_contents( dirname( __DIR__, 2 ) . '/modules/Fs/Services/ArchiveCreator.php' );
 
-		preg_match( '/function archive\(.*?\R\t}\R/s', $source, $archive );
+		preg_match( '/function create\(.*?\R\t}\R/s', $source, $archive );
 		preg_match( '/function planArchive\(.*?\R\t}\R/s', $source, $plan );
 		preg_match( '/function writeArchive\(.*?\R\t}\R/s', $source, $write );
 

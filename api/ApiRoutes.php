@@ -57,13 +57,13 @@ final readonly class ApiRoutes
 				'permission_callback' => $this->permission( Capabilities::LIST ),
 				'args'                => [
 					'path'           => $this->pathArg(
-						description: 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.',
+						description: __( 'Optional relative path (e.g: /wp-content/uploads) to list its content instead of WP root dir.', 'file-explorer' ),
 						required: false,
 					),
-					'include_hidden' => $this->boolArg( 'Whether to include hidden ("." prefixed) files and directories.', default: false ),
-					'recursive'      => $this->boolArg( 'Whether to include nested directories, down to the maximum depth (filter file_explorer_max_list_depth, default 3). Ignored when depth is sent.' ),
+					'include_hidden' => $this->boolArg( __( 'Whether to include hidden ("." prefixed) files and directories.', 'file-explorer' ), default: false ),
+					'recursive'      => $this->boolArg( __( 'Whether to include nested directories, down to the maximum depth (filter file_explorer_max_list_depth, default 3). Ignored when depth is sent.', 'file-explorer' ) ),
 					'depth'          => [
-						'description'       => 'How many levels of nested directories to include (0 = none). Clamped to the maximum depth. At most file_explorer_max_list_entries entries (default 5000) are returned; "truncated" is true when that cap is hit. Directories come first, then files, each sorted by name.',
+						'description'       => __( 'How many levels of nested directories to include (0 = none). Clamped to the maximum depth. At most file_explorer_max_list_entries entries (default 5000) are returned; "truncated" is true when that cap is hit. Directories come first, then files, each sorted by name.', 'file-explorer' ),
 						'type'              => 'integer',
 						'required'          => false,
 						'minimum'           => 0,
@@ -77,8 +77,8 @@ final readonly class ApiRoutes
 				'callback'            => [ $fs_controller, 'delete' ],
 				'permission_callback' => $this->permission( Capabilities::DELETE ),
 				'args'                => [
-					'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf. Protected paths (and directories containing them) are refused with 403 protected_path.' ),
-					'recursive' => $this->boolArg( 'Whether to delete a non-empty directory with everything inside it (409 directory_not_empty otherwise). Symlinks are removed, never followed.', default: false ),
+					'path'      => $this->pathArg( __( 'Path (relative to WP root dir) of the file or directory to delete. E.g: /wp-content/docs/doc.pdf. Protected paths (and directories containing them) are refused with 403 protected_path.', 'file-explorer' ) ),
+					'recursive' => $this->boolArg( __( 'Whether to delete a non-empty directory with everything inside it (409 directory_not_empty otherwise). Symlinks are removed, never followed.', 'file-explorer' ), default: false ),
 				],
 			],
 		] );
@@ -89,9 +89,9 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'rename' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'path'     => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf' ),
+				'path'     => $this->pathArg( __( 'Path (relative to WP root dir) of the file or directory to rename. E.g: /wp-content/docs/doc.pdf', 'file-explorer' ) ),
 				'new_name' => [
-					'description'       => 'The new name for the file or directory (a single segment: "/" and "\\" are refused with 400 invalid_name). It goes through sanitize_file_name(); the response shows the final name. Executable or server-config types (e.g. .php, .htaccess) are refused with 403 blocked_file_type.',
+					'description'       => __( 'The new name for the file or directory (a single segment: "/" and "\\" are refused with 400 invalid_name). It goes through sanitize_file_name(); the response shows the final name. Executable or server-config types (e.g. .php, .htaccess) are refused with 403 blocked_file_type.', 'file-explorer' ),
 					'type'              => 'string',
 					'required'          => true,
 					// Keep the raw value: the service refuses separators before sanitizing.
@@ -107,9 +107,9 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'copy' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf' ),
-				'destination' => $this->pathArg( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.' ),
-				'overwrite'   => $this->boolArg( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', default: false ),
+				'path'        => $this->pathArg( __( 'Path (relative to WP root dir) of the file or directory to copy. E.g: /wp-content/docs/doc.pdf', 'file-explorer' ) ),
+				'destination' => $this->pathArg( __( 'Destination path for the copy operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.', 'file-explorer' ) ),
+				'overwrite'   => $this->boolArg( __( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', 'file-explorer' ), default: false ),
 			],
 		] );
 
@@ -119,9 +119,9 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'move' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to move. E.g: /wp-content/docs/doc.pdf' ),
-				'destination' => $this->pathArg( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.' ),
-				'overwrite'   => $this->boolArg( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', default: false ),
+				'path'        => $this->pathArg( __( 'Path (relative to WP root dir) of the file or directory to move. E.g: /wp-content/docs/doc.pdf', 'file-explorer' ) ),
+				'destination' => $this->pathArg( __( 'Destination path (including the new name) for the move operation. E.g: /wp-content/backups/doc.pdf. Must not be a protected path or create a blocked file type, and must not be the source, inside it or contain it.', 'file-explorer' ) ),
+				'overwrite'   => $this->boolArg( __( 'Whether to replace the destination if it exists (a file with a file, a directory with a directory).', 'file-explorer' ), default: false ),
 			],
 		] );
 
@@ -131,12 +131,12 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'chmod' ],
 			'permission_callback' => $this->permission( Capabilities::CHMOD ),
 			'args'                => [
-				'path'      => $this->pathArg( 'Path (relative to WP root dir) of the file or directory to change permissions for.' ),
-				'mode'      => $this->modeArg( 'Mode of the item itself, e.g. "755" or "0644". Required unless recursive on a directory (or the item\'s type has file_mode / dir_mode). When recursive, also the default dir_mode.' ),
-				'recursive' => $this->boolArg( 'Whether to apply permissions to everything inside a directory: directories get dir_mode, files get file_mode. Symlinks are skipped.', default: false ),
-				'file_mode' => $this->modeArg( 'Mode of files when recursive. Default FS_CHMOD_FILE (usually 0644).' ),
-				'dir_mode'  => $this->modeArg( 'Mode of directories (the target included) when recursive. Default mode, then FS_CHMOD_DIR (usually 0755).' ),
-				'force'     => $this->boolArg( 'Apply modes that remove the owner\'s read permission (files) or read/execute permission (directories). Refused with 400 unsafe_permission otherwise.', default: false ),
+				'path'      => $this->pathArg( __( 'Path (relative to WP root dir) of the file or directory to change permissions for.', 'file-explorer' ) ),
+				'mode'      => $this->modeArg( __( 'Mode of the item itself, e.g. "755" or "0644". Required unless recursive on a directory (or the item\'s type has file_mode / dir_mode). When recursive, also the default dir_mode.', 'file-explorer' ) ),
+				'recursive' => $this->boolArg( __( 'Whether to apply permissions to everything inside a directory: directories get dir_mode, files get file_mode. Symlinks are skipped.', 'file-explorer' ), default: false ),
+				'file_mode' => $this->modeArg( __( 'Mode of files when recursive. Default FS_CHMOD_FILE (usually 0644).', 'file-explorer' ) ),
+				'dir_mode'  => $this->modeArg( __( 'Mode of directories (the target included) when recursive. Default mode, then FS_CHMOD_DIR (usually 0755).', 'file-explorer' ) ),
+				'force'     => $this->boolArg( __( 'Apply modes that remove the owner\'s read permission (files) or read/execute permission (directories). Refused with 400 unsafe_permission otherwise.', 'file-explorer' ), default: false ),
 			],
 		] );
 
@@ -146,7 +146,7 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'upload' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
+				'destination' => $this->pathArg( __( 'Custom upload directory path (relative to WP root dir).', 'file-explorer' ), required: false ),
 			],
 		] );
 
@@ -156,7 +156,7 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'uploadMultiple' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'destination' => $this->pathArg( 'Custom upload directory path (relative to WP root dir).', required: false ),
+				'destination' => $this->pathArg( __( 'Custom upload directory path (relative to WP root dir).', 'file-explorer' ), required: false ),
 			],
 		] );
 
@@ -167,7 +167,7 @@ final readonly class ApiRoutes
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
 				'paths'       => [
-					'description'       => 'Array of file/folder paths (relative to WP root dir) to archive.',
+					'description'       => __( 'Array of file/folder paths (relative to WP root dir) to archive.', 'file-explorer' ),
 					'type'              => 'array',
 					'required'          => true,
 					'items'             => [
@@ -175,7 +175,7 @@ final readonly class ApiRoutes
 					],
 					'validate_callback' => fn ( $param ) => is_array( $param ) && ! empty( $param ),
 				],
-				'destination' => $this->pathArg( 'Destination zip file path (including the file name) relative to WP root dir.' ),
+				'destination' => $this->pathArg( __( 'Destination zip file path (including the file name) relative to WP root dir.', 'file-explorer' ) ),
 			],
 		] );
 
@@ -185,9 +185,9 @@ final readonly class ApiRoutes
 			'callback'            => [ $fs_controller, 'extractArchive' ],
 			'permission_callback' => $this->permission( Capabilities::WRITE ),
 			'args'                => [
-				'path'        => $this->pathArg( 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip' ),
-				'destination' => $this->pathArg( 'Destination directory path (relative to WP root dir) for extraction. The whole archive is refused if any entry has a blocked file type or lands on a protected path.' ),
-				'overwrite'   => $this->boolArg( 'Whether to overwrite existing files at the destination.', default: false ),
+				'path'        => $this->pathArg( __( 'Path (relative to WP root dir) of the archive file to extract. E.g: /wp-content/docs/collection.zip', 'file-explorer' ) ),
+				'destination' => $this->pathArg( __( 'Destination directory path (relative to WP root dir) for extraction. The whole archive is refused if any entry has a blocked file type or lands on a protected path.', 'file-explorer' ) ),
+				'overwrite'   => $this->boolArg( __( 'Whether to overwrite existing files at the destination.', 'file-explorer' ), default: false ),
 			],
 		] );
 	}

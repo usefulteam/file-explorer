@@ -20,7 +20,7 @@ use ZipArchive;
  *
  * Every public method takes **WP-relative** paths (e.g. `/wp-content/uploads/a.txt`; the leading
  * slash is optional and `''` or `/` means the root) and turns them into absolute paths with
- * `resolve()`, which is the only place the sandbox is enforced. See `resolve()` for the rules.
+ * `resolve()`, the only sandbox check. See `PathSandbox::resolve()` for the rules.
  *
  * Every public operation also re-checks authorisation with `Capabilities::check()` (the routes
  * already did; this is defence in depth for non-REST callers).
@@ -32,7 +32,7 @@ use ZipArchive;
  * `FS_METHOD=direct`). FTP / SSH transports are not supported: the sandbox (`realpath()`), symlink
  * checks (`is_link()`), item stats, `ZipArchive` and `wp_handle_upload()` all work on local paths
  * as the PHP user, so `$wpfs` must act on the same files as the same user. `$wpfs` is still used
- * for its convenience methods (`dirlist`, `copy`, `move`, `mkdir`...); native PHP filesystem calls
+ * for its convenience methods (`copy`, `move`, `mkdir`, `delete`...); native PHP filesystem calls
  * are deliberate and safe under that assumption. Build the service with `fromWordPress()`, which
  * returns 503 `filesystem_unavailable` when direct access isn't available; the constructor refuses
  * a non-direct `$wpfs`.
@@ -46,24 +46,9 @@ final class FileSystemService
 
 	private readonly WP_Filesystem_Base $wpfs;
 
-	/**
-	 * Normalized base path of the WordPress installation but without the trailing slash.
-	 *
-	 * Resolved paths are built on this string, so they keep the same form as `ABSPATH`.
-	 *
-	 * @var string
-	 */
-	private readonly string $basePath;
+	private readonly PathSandbox $sandbox;
 
-	/**
-	 * Canonical (`realpath()`ed, normalized, no trailing slash) form of `$basePath`.
-	 *
-	 * Used for the symlink check, which compares `realpath()` results: if `ABSPATH` itself
-	 * contains a symlink or (on Windows) an 8.3 short name, only a canonical root matches.
-	 *
-	 * @var string
-	 */
-	private readonly string $realBasePath;
+	private readonly TreeScanner $scanner;
 
 	/**
 	 * Protected paths and blocked file types, checked after `resolve()` by every operation that
@@ -124,7 +109,7 @@ final class FileSystemService
 	{
 		return new WP_Error(
 			code: self::FILESYSTEM_UNAVAILABLE,
-			message: 'This plugin requires direct filesystem access (FS_METHOD=direct).',
+			message: __( 'This plugin requires direct filesystem access (FS_METHOD=direct).', 'file-explorer' ),
 			data: ['status' => 503]
 		);
 	}
@@ -151,14 +136,9 @@ final class FileSystemService
 
 		$this->wpfs = $wpfs;
 
-		$this->basePath = rtrim( wp_normalize_path( $basePath ?? ABSPATH ), '/' );
-
-		$real_base_path     = realpath( $this->basePath );
-		$this->realBasePath = $real_base_path === false
-			? $this->basePath
-			: rtrim( wp_normalize_path( $real_base_path ), '/' );
-
-		$this->policy = new PathPolicy( $this->basePath, $this->realBasePath, dirname( Config::pluginFile() ) );
+		$this->sandbox = new PathSandbox( $basePath ?? ABSPATH );
+		$this->scanner = new TreeScanner();
+		$this->policy  = new PathPolicy( $this->sandbox->basePath, $this->sandbox->realBasePath, dirname( Config::pluginFile() ) );
 	}
 
 	/**
@@ -197,7 +177,7 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$path = $this->resolve( $path );
+		$path = $this->sandbox->resolve( $path );
 
 		if ( $path instanceof WP_Error ) {
 			return $path;
@@ -206,7 +186,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->is_dir( $path ) ) {
 			return new WP_Error(
 				code: 'not_a_directory',
-				message: 'Provided path is not a directory.',
+				message: __( 'Provided path is not a directory.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -219,7 +199,7 @@ final class FileSystemService
 		if ( $listing === null ) {
 			return new WP_Error(
 				code: 'list_failed',
-				message: 'Failed to list files in the directory.',
+				message: __( 'Failed to list files in the directory.', 'file-explorer' ),
 				data: ['status' => 500]
 			);
 		}
@@ -284,7 +264,8 @@ final class FileSystemService
 		for ( $head = 0; $head < count( $queue ) && ! $truncated; $head++ ) {
 			[ $parent, $abs, $level ] = $queue[ $head ];
 
-			$entries = $this->listLevel( $abs, $includeHidden );
+			// One more than still fits, so hitting the cap is noticed below.
+			$entries = $this->listLevel( $abs, $includeHidden, $maxEntries - $count + 1 );
 
 			if ( $entries === null ) {
 				if ( $parent === null ) {
@@ -331,33 +312,70 @@ final class FileSystemService
 	}
 
 	/**
-	 * One directory level for `walkList()`: `dirlist()` entries, directories first, then by name.
+	 * The first `$max` entries of one directory level for `walkList()`, in `dirlist()`'s shape:
+	 * directories first, then by name.
+	 *
+	 * `dirlist()` itself would read and keep the details of every entry, however few are returned.
 	 *
 	 * @return list<array<string, mixed>>|null Null if the directory can't be listed.
 	 */
-	private function listLevel( string $dir, bool $includeHidden ): ?array
+	private function listLevel( string $dir, bool $includeHidden, int $max ): ?array
 	{
-		$list = $this->wpfs->dirlist( $dir, $includeHidden, false );
+		$names = @scandir( $dir, SCANDIR_SORT_NONE );
 
-		if ( ! is_array( $list ) ) {
+		if ( $names === false ) {
 			return null;
 		}
 
-		$entries = [];
-
-		foreach ( $list as $name => $entry ) {
-			$entry['name'] = (string) $name;
-			$entry['type'] = ( $entry['type'] ?? 'f' ) === 'd' ? 'd' : 'f';
-			$entries[]     = $entry;
-		}
-
-		usort(
-			$entries,
-			static fn ( array $a, array $b ): int => [ $a['type'] !== 'd', strtolower( $a['name'] ), $a['name'] ]
-				<=> [ $b['type'] !== 'd', strtolower( $b['name'] ), $b['name'] ],
+		$names = array_filter(
+			$names,
+			static fn ( string $name ): bool => $name !== '.' && $name !== '..' && ( $includeHidden || $name[0] !== '.' ),
 		);
 
-		return $entries;
+		// If everything fits, read the details along with the type: PHP caches the last stat() only.
+		$fits = count( $names ) <= $max;
+
+		/** @var list<array{bool, string, string, array<string, mixed>|null}> $rows Sort keys (is a file, lowercase name, name), details. */
+		$rows = [];
+
+		foreach ( $names as $name ) {
+			$is_dir = $this->wpfs->is_dir( "$dir/$name" );
+			$rows[] = [ ! $is_dir, strtolower( $name ), $name, $fits ? $this->listEntry( $dir, $name, $is_dir ) : null ];
+		}
+
+		// Names are unique, so the comparison never reaches the details.
+		sort( $rows );
+
+		return array_map(
+			fn ( array $row ): array => $row[3] ?? $this->listEntry( $dir, $row[2], ! $row[0] ),
+			array_slice( $rows, 0, $max ),
+		);
+	}
+
+	/**
+	 * Details of one directory entry, like an item of `WP_Filesystem_Direct::dirlist()`.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function listEntry( string $dir, string $name, bool $isDir ): array
+	{
+		$path  = "$dir/$name";
+		$perms = $this->wpfs->gethchmod( $path );
+		$mtime = $this->wpfs->mtime( $path );
+
+		return [
+			'name'        => $name,
+			'perms'       => $perms,
+			'permsn'      => $this->wpfs->getnumchmodfromh( $perms ),
+			'number'      => false,
+			'owner'       => $this->wpfs->owner( $path ),
+			'group'       => $this->wpfs->group( $path ),
+			'size'        => $this->wpfs->size( $path ),
+			'lastmodunix' => $mtime,
+			'lastmod'     => gmdate( 'M j', (int) $mtime ),
+			'time'        => gmdate( 'h:i:s', (int) $mtime ),
+			'type'        => $isDir ? 'd' : 'f',
+		];
 	}
 
 	/**
@@ -403,7 +421,7 @@ final class FileSystemService
 		if ( $source === '' ) {
 			return new WP_Error(
 				code: 'source_path_required',
-				message: 'Source path not provided',
+				message: __( 'Source path not provided', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -411,7 +429,7 @@ final class FileSystemService
 		if ( $new_name === '' ) {
 			return new WP_Error(
 				code: 'new_name_required',
-				message: 'New name not provided',
+				message: __( 'New name not provided', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -419,7 +437,7 @@ final class FileSystemService
 		if ( strpbrk( $new_name, '/\\' ) !== false ) {
 			return new WP_Error(
 				code: 'invalid_name',
-				message: 'The new name must not contain "/" or "\\". Use the move route to change directories.',
+				message: __( 'The new name must not contain "/" or "\\". Use the move route to change directories.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -429,7 +447,7 @@ final class FileSystemService
 		if ( $new_name === '' ) {
 			return new WP_Error(
 				code: 'invalid_name',
-				message: 'The new name is not a valid file name.',
+				message: __( 'The new name is not a valid file name.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -440,28 +458,29 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$source = $this->resolve( $source );
+		$source = $this->sandbox->resolve( $source );
 
 		if ( $source instanceof WP_Error ) {
 			return $source;
 		}
 
-		if ( $source === $this->basePath ) {
+		if ( $source === $this->sandbox->basePath ) {
 			return new WP_Error(
 				code: 'unsafe_path',
-				message: 'The root directory cannot be renamed.',
+				message: __( 'The root directory cannot be renamed.', 'file-explorer' ),
 				data: ['status' => 403]
 			);
 		}
 
-		$destination = $this->resolve( ( $this->fsPathToWpPath( dirname( $source ) ) ?? '' ) . "/$new_name" );
+		$destination = $this->sandbox->resolve( ( $this->sandbox->fsPathToWpPath( dirname( $source ) ) ?? '' ) . "/$new_name" );
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
 		}
 
-		$denied = $this->firstError(
+		$denied = PathPolicy::firstError(
 			$this->policy->checkModify( $source, includeContents: true ),
+			$this->policy->checkReadInto( $source ),
 			$this->policy->checkCreate( $destination ),
 		);
 
@@ -472,7 +491,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error(
 				code: 'not_found',
-				message: 'Source path not found.',
+				message: __( 'Source path not found.', 'file-explorer' ),
 				data: ['status' => 404]
 			);
 		}
@@ -480,7 +499,7 @@ final class FileSystemService
 		if ( $this->wpfs->exists( $destination ) ) {
 			return new WP_Error(
 				code: 'target_exists',
-				message: 'Target path already exists.',
+				message: __( 'Target path already exists.', 'file-explorer' ),
 				data: ['status' => 409],
 			);
 		}
@@ -494,7 +513,7 @@ final class FileSystemService
 		if ( ! $result ) {
 			return new WP_Error(
 				code: 'rename_failed',
-				message: 'Failed to rename.',
+				message: __( 'Failed to rename.', 'file-explorer' ),
 				data: ['status' => 500]
 			);
 		}
@@ -521,7 +540,7 @@ final class FileSystemService
 		if ( $path === '' ) {
 			return new WP_Error(
 				code: 'path_required',
-				message: 'No path provided',
+				message: __( 'No path provided', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -532,7 +551,7 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$path = $this->resolve( $path );
+		$path = $this->sandbox->resolve( $path );
 
 		if ( $path instanceof WP_Error ) {
 			return $path;
@@ -547,31 +566,22 @@ final class FileSystemService
 		if ( ! $this->wpfs->exists( $path ) && ! is_link( $path ) ) {
 			return new WP_Error(
 				code: 'not_found',
-				message: 'File or directory not found.',
+				message: __( 'File or directory not found.', 'file-explorer' ),
 				data: ['status' => 404]
 			);
 		}
 
 		if ( ! is_link( $path ) && $this->wpfs->is_dir( $path ) ) {
-			$tree = $this->scanTree( $path );
-
-			if ( $tree === null ) {
-				return new WP_Error(
-					code: 'delete_failed',
-					message: 'Failed to list the directory.',
-					data: ['status' => 500],
-				);
-			}
-
-			if ( $tree !== [] && ! $recursive ) {
+			if ( ! $recursive && $this->scanner->isEmpty( $path ) === false ) {
 				return new WP_Error(
 					code: 'directory_not_empty',
-					message: 'The directory is not empty. Send recursive=true to delete it with its contents.',
+					message: __( 'The directory is not empty. Send recursive=true to delete it with its contents.', 'file-explorer' ),
 					data: ['status' => 409],
 				);
 			}
 
-			$denied = $this->checkTreeModify( $path, $tree );
+			$tree   = $this->scanForChange( $path, 'delete_failed' );
+			$denied = $tree instanceof WP_Error ? $tree : $this->checkTreeModify( $path, $tree );
 
 			if ( $denied instanceof WP_Error ) {
 				return $denied;
@@ -580,7 +590,7 @@ final class FileSystemService
 
 		return $this->deleteTree( $path ) ?: new WP_Error(
 			code: 'delete_failed',
-			message: 'Failed to delete.',
+			message: __( 'Failed to delete.', 'file-explorer' ),
 			data: ['status' => 500],
 		);
 	}
@@ -611,7 +621,7 @@ final class FileSystemService
 		if ( $source === '' ) {
 			return new WP_Error(
 				code: 'source_required',
-				message: 'No source provided.',
+				message: __( 'No source provided.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -619,7 +629,7 @@ final class FileSystemService
 		if ( $destination === '' ) {
 			return new WP_Error(
 				code: 'destination_required',
-				message: 'No destination provided.',
+				message: __( 'No destination provided.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -630,19 +640,19 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$source = $this->resolve( $source );
+		$source = $this->sandbox->resolve( $source );
 
 		if ( $source instanceof WP_Error ) {
 			return $source;
 		}
 
-		$destination = $this->resolve( $destination );
+		$destination = $this->sandbox->resolve( $destination );
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
 		}
 
-		$denied = $this->firstError(
+		$denied = PathPolicy::firstError(
 			$this->policy->checkReadInto( $source ),
 			$this->policy->checkCreate( $destination ),
 		);
@@ -660,7 +670,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->exists( $source ) ) {
 			return new WP_Error(
 				code: 'not_found',
-				message: 'Source does not exist.',
+				message: __( 'Source does not exist.', 'file-explorer' ),
 				data: ['status' => 404]
 			);
 		}
@@ -669,27 +679,26 @@ final class FileSystemService
 
 		// Copying a directory creates every file inside it too.
 		if ( $source_is_dir ) {
-			$tree = $this->scanTree( $source );
+			$tree = $this->scanForChange( $source, 'copy_failed' );
 
-			if ( $tree === null ) {
-				return new WP_Error(
-					code: 'copy_failed',
-					message: 'Failed to list the source directory.',
-					data: ['status' => 500]
-				);
+			if ( $tree instanceof WP_Error ) {
+				return $tree;
 			}
 
 			if ( in_array( 'l', $tree, true ) ) {
 				return new WP_Error(
 					code: 'contains_symlink',
-					message: 'The directory contains symbolic links, which are not copied. Remove them or copy the items one by one.',
+					message: __( 'The directory contains symbolic links, which are not copied. Remove them or copy the items one by one.', 'file-explorer' ),
 					data: ['status' => 422]
 				);
 			}
 
-			$denied = $this->checkTreeCreate( $destination, $tree );
+			$denied = PathPolicy::firstError(
+				$this->policy->checkTreeReadInto( $tree ),
+				$this->checkTreeCreate( $destination, $tree ),
+			);
 
-			if ( $denied instanceof WP_Error ) {
+			if ( $denied !== null ) {
 				return $denied;
 			}
 		}
@@ -711,7 +720,7 @@ final class FileSystemService
 		if ( ! $this->writeReplacing( $destination, $write ) ) {
 			return new WP_Error(
 				code: 'copy_failed',
-				message: 'Failed to copy file or directory.',
+				message: __( 'Failed to copy file or directory.', 'file-explorer' ),
 				data: ['status' => 500]
 			);
 		}
@@ -743,7 +752,7 @@ final class FileSystemService
 		if ( $source === '' ) {
 			return new WP_Error(
 				code: 'invalid_source',
-				message: 'No source provided.',
+				message: __( 'No source provided.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -751,7 +760,7 @@ final class FileSystemService
 		if ( $destination === '' ) {
 			return new WP_Error(
 				code: 'invalid_destination',
-				message: 'No destination provided.',
+				message: __( 'No destination provided.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -762,20 +771,21 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$source = $this->resolve( $source );
+		$source = $this->sandbox->resolve( $source );
 
 		if ( $source instanceof WP_Error ) {
 			return $source;
 		}
 
-		$destination = $this->resolve( $destination );
+		$destination = $this->sandbox->resolve( $destination );
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
 		}
 
-		$denied = $this->firstError(
+		$denied = PathPolicy::firstError(
 			$this->policy->checkModify( $source, includeContents: true ),
+			$this->policy->checkReadInto( $source ),
 			$this->policy->checkCreate( $destination ),
 		);
 
@@ -790,7 +800,7 @@ final class FileSystemService
 		}
 
 		if ( ! $this->wpfs->exists( $source ) ) {
-			return new WP_Error( 'not_found', 'Source does not exist.', ['status' => 404] );
+			return new WP_Error( 'not_found', __( 'Source does not exist.', 'file-explorer' ), ['status' => 404] );
 		}
 
 		$denied = $this->checkReplace( $destination, $this->wpfs->is_dir( $source ), $overwrite );
@@ -811,7 +821,7 @@ final class FileSystemService
 		if ( ! $moved ) {
 			return new WP_Error(
 				code: 'move_failed',
-				message: 'Failed to move file or directory.',
+				message: __( 'Failed to move file or directory.', 'file-explorer' ),
 				data: ['status' => 500]
 			);
 		}
@@ -858,7 +868,7 @@ final class FileSystemService
 		if ( empty( $file ) ) {
 			return new WP_Error(
 				code: 'no_file',
-				message: 'No file uploaded.',
+				message: __( 'No file uploaded.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -868,7 +878,7 @@ final class FileSystemService
 		if ( $file === null ) {
 			return new WP_Error(
 				code: 'invalid_file',
-				message: 'The uploaded file is malformed. Send one file in the "file" field.',
+				message: __( 'The uploaded file is malformed. Send one file in the "file" field.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -914,7 +924,7 @@ final class FileSystemService
 		if ( empty( $files ) ) {
 			return new WP_Error(
 				code: 'no_files',
-				message: 'No files uploaded.',
+				message: __( 'No files uploaded.', 'file-explorer' ),
 				data: ['status' => 400],
 			);
 		}
@@ -924,7 +934,7 @@ final class FileSystemService
 		if ( $normalized === null ) {
 			return new WP_Error(
 				code: 'invalid_files',
-				message: 'The uploaded files are malformed. Send them as "files[]" fields.',
+				message: __( 'The uploaded files are malformed. Send them as "files[]" fields.', 'file-explorer' ),
 				data: ['status' => 400],
 			);
 		}
@@ -932,7 +942,7 @@ final class FileSystemService
 		if ( $normalized === [] ) {
 			return new WP_Error(
 				code: 'no_files',
-				message: 'No files uploaded.',
+				message: __( 'No files uploaded.', 'file-explorer' ),
 				data: ['status' => 400],
 			);
 		}
@@ -942,7 +952,11 @@ final class FileSystemService
 		if ( count( $normalized ) > $max_files ) {
 			return new WP_Error(
 				code: 'too_many_files',
-				message: "Too many files: at most $max_files can be uploaded per request.",
+				message: sprintf(
+					/* translators: %d: number of files */
+					__( 'Too many files: at most %d can be uploaded per request.', 'file-explorer' ),
+					$max_files,
+				),
 				data: ['status' => 413],
 			);
 		}
@@ -1074,7 +1088,7 @@ final class FileSystemService
 			return null;
 		}
 
-		$destination = $this->resolve( $destination );
+		$destination = $this->sandbox->resolve( $destination );
 
 		if ( $destination instanceof WP_Error ) {
 			return $destination;
@@ -1083,7 +1097,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->exists( $destination ) ) {
 			return new WP_Error(
 				code: 'destination_not_found',
-				message: 'The destination directory does not exist.',
+				message: __( 'The destination directory does not exist.', 'file-explorer' ),
 				data: ['status' => 404]
 			);
 		}
@@ -1091,7 +1105,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->is_dir( $destination ) ) {
 			return new WP_Error(
 				code: 'not_a_directory',
-				message: 'The destination is not a directory.',
+				message: __( 'The destination is not a directory.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -1173,7 +1187,7 @@ final class FileSystemService
 
 			return new WP_Error(
 				code: 'upload_error',
-				message: $this->scrubPaths( $message ),
+				message: $this->sandbox->scrubPaths( $message ),
 				data: ['status' => $this->isServerUploadError( $message ) ? 500 : 400]
 			);
 		}
@@ -1197,13 +1211,13 @@ final class FileSystemService
 		[ $error_code, $message, $status ] = match ( $code ) {
 			UPLOAD_ERR_OK         => [ null, '', 0 ],
 			UPLOAD_ERR_INI_SIZE,
-			UPLOAD_ERR_FORM_SIZE  => [ 'file_too_large', 'The uploaded file exceeds the maximum upload size.', 413 ],
-			UPLOAD_ERR_PARTIAL    => [ 'upload_partial', 'The file was only partially uploaded.', 400 ],
-			UPLOAD_ERR_NO_FILE    => [ 'no_file', 'No file uploaded.', 400 ],
-			UPLOAD_ERR_NO_TMP_DIR => [ 'upload_error', 'The server has no temporary folder for uploads.', 500 ],
-			UPLOAD_ERR_CANT_WRITE => [ 'upload_error', 'The server failed to write the file to disk.', 500 ],
-			UPLOAD_ERR_EXTENSION  => [ 'upload_error', 'A PHP extension stopped the upload.', 500 ],
-			default               => [ 'upload_error', 'Unknown upload error.', 400 ],
+			UPLOAD_ERR_FORM_SIZE  => [ 'file_too_large', __( 'The uploaded file exceeds the maximum upload size.', 'file-explorer' ), 413 ],
+			UPLOAD_ERR_PARTIAL    => [ 'upload_partial', __( 'The file was only partially uploaded.', 'file-explorer' ), 400 ],
+			UPLOAD_ERR_NO_FILE    => [ 'no_file', __( 'No file uploaded.', 'file-explorer' ), 400 ],
+			UPLOAD_ERR_NO_TMP_DIR => [ 'upload_error', __( 'The server has no temporary folder for uploads.', 'file-explorer' ), 500 ],
+			UPLOAD_ERR_CANT_WRITE => [ 'upload_error', __( 'The server failed to write the file to disk.', 'file-explorer' ), 500 ],
+			UPLOAD_ERR_EXTENSION  => [ 'upload_error', __( 'A PHP extension stopped the upload.', 'file-explorer' ), 500 ],
+			default               => [ 'upload_error', __( 'Unknown upload error.', 'file-explorer' ), 400 ],
 		};
 
 		return $error_code === null ? null : new WP_Error( $error_code, $message, ['status' => $status] );
@@ -1214,13 +1228,23 @@ final class FileSystemService
 	 * directory or move the file) rather than a refusal of the file.
 	 *
 	 * `wp_handle_upload()` returns only a (translated) message, so this matches the core strings;
-	 * any other message (type not allowed, empty file, size...) is treated as a client error.
+	 * in English and in the current language; any other message (type not allowed, empty file,
+	 * size...) is treated as a client error.
 	 */
 	private function isServerUploadError( string $message ): bool
 	{
+		// WordPress core's own strings (hence no text domain), up to the path they contain.
+		$translated = array_map(
+			static fn ( string $format ): string => trim( explode( '%', $format, 2 )[0] ),
+			[
+				__( 'The uploaded file could not be moved to %s.' ),
+				__( 'Unable to create directory %s. Is its parent directory writable by the server?' ),
+			],
+		);
+
 		return array_any(
-			[ 'could not be moved', 'Unable to create directory', 'Could not write file', 'could not be written' ],
-			static fn ( string $needle ): bool => stripos( $message, $needle ) !== false,
+			[ 'could not be moved', 'Unable to create directory', 'Could not write file', 'could not be written', ...$translated ],
+			static fn ( string $needle ): bool => $needle !== '' && stripos( $message, $needle ) !== false,
 		);
 	}
 
@@ -1256,7 +1280,7 @@ final class FileSystemService
 	private function checkUploadedFile( string $path ): true|WP_Error
 	{
 		$path    = wp_normalize_path( $path );
-		$allowed = $this->fsPathToWpPath( $path ) === null
+		$allowed = $this->sandbox->fsPathToWpPath( $path ) === null
 			? true // Outside the root (e.g. an uploads dir on another mount): only the name matters.
 			: $this->policy->checkCreate( $path );
 
@@ -1296,7 +1320,7 @@ final class FileSystemService
 			return $uploads;
 		}
 
-		$upload_dir_url = $this->pathToUrl( $this->uploadDir );
+		$upload_dir_url = $this->sandbox->pathToUrl( $this->uploadDir );
 
 		if ( ! $upload_dir_url ) {
 			// Never fall back to the default directory: make wp_handle_upload() fail instead.
@@ -1314,925 +1338,26 @@ final class FileSystemService
 	}
 
 	/**
-	 * Create a zip archive from a list of paths.
-	 *
-	 * The request fails as a whole, and nothing is written, if:
-	 * - any path is not a non-empty string (400 `invalid_paths`), is outside the sandbox (403) or
-	 *   may not be read into an archive (403, e.g. `wp-config.php` or the root);
-	 * - any path doesn't exist (400 `invalid_paths`, `data['missing']` lists them) or is itself a
-	 *   symlink (422 `is_symlink`);
-	 * - the destination is protected or has a blocked type (403), doesn't end in `.zip` (400
-	 *   `invalid_destination`), its parent directory doesn't exist (404 `destination_not_found`;
-	 *   it's never created) or it already exists (409 `archive_exists`);
-	 * - the archive would exceed the `file_explorer_archive_limits` filter values (413
-	 *   `archive_too_many_entries` / `archive_too_large`).
-	 *
-	 * Each path is stored under its base name; when two share one, the later ones are renamed
-	 * (`readme (2).txt`). Directories are archived with everything inside them except symlinks,
-	 * which are never followed (so link loops end and nothing outside the tree gets in), and
-	 * except the destination itself. Files are streamed from disk, not loaded into memory.
-	 * If writing fails (500 `zip_failed`), the partial archive is removed.
+	 * Create a zip archive from a list of paths. See `ArchiveCreator::create()` for the rules.
 	 *
 	 * @param mixed[] $paths       List of WP-relative file and directory paths to archive.
 	 * @param string  $destination WP-relative path of the destination zip file.
-	 *
-	 * @return ArchiveResultData|WP_Error
 	 */
 	public function archive( array $paths, string $destination ): ArchiveResultData|WP_Error
 	{
-		$denied = Capabilities::check( Capabilities::WRITE );
-
-		if ( $denied instanceof WP_Error ) {
-			return $denied;
-		}
-
-		if ( empty( $paths ) ) {
-			return new WP_Error(
-				code: 'invalid_paths',
-				message: 'No paths provided for archiving.',
-				data: ['status' => 400]
-			);
-		}
-
-		if ( $destination === '' ) {
-			return new WP_Error(
-				code: 'invalid_destination',
-				message: 'No destination provided.',
-				data: ['status' => 400]
-			);
-		}
-
-		$destination = $this->resolve( $destination );
-
-		if ( $destination instanceof WP_Error ) {
-			return $destination;
-		}
-
-		/** @var string[] $resolved_paths */
-		$resolved_paths = [];
-
-		foreach ( $paths as $path ) {
-			if ( ! is_string( $path ) || $path === '' ) {
-				return new WP_Error(
-					code: 'invalid_paths',
-					message: 'Every path to archive must be a non-empty string.',
-					data: ['status' => 400]
-				);
-			}
-
-			$resolved_path = $this->resolve( $path );
-
-			if ( $resolved_path instanceof WP_Error ) {
-				return $resolved_path;
-			}
-
-			$resolved_paths[] = $resolved_path;
-		}
-
-		$denied = $this->firstError(
-			$this->policy->checkCreate( $destination ),
-			// No copy of wp-config.php (or a directory holding it) in a zip, e.g. under uploads.
-			...array_map( $this->policy->checkReadInto( ... ), $resolved_paths ),
-		);
-
-		if ( $denied !== null ) {
-			return $denied;
-		}
-
-		if ( strtolower( pathinfo( $destination, PATHINFO_EXTENSION ) ) !== 'zip' ) {
-			return new WP_Error(
-				code: 'invalid_destination',
-				message: 'The destination must be a ".zip" file.',
-				data: ['status' => 400]
-			);
-		}
-
-		if ( ! $this->wpfs->is_dir( wp_normalize_path( dirname( $destination ) ) ) ) {
-			return new WP_Error(
-				code: 'destination_not_found',
-				message: 'The destination\'s parent directory does not exist.',
-				data: ['status' => 404]
-			);
-		}
-
-		if ( $this->wpfs->exists( $destination ) || is_link( $destination ) ) {
-			return new WP_Error(
-				code: 'archive_exists',
-				message: 'Archive already exists.',
-				data: ['status' => 409]
-			);
-		}
-
-		$plan = $this->planArchive( array_values( array_unique( $resolved_paths ) ), $destination );
-
-		if ( $plan instanceof WP_Error ) {
-			return $plan;
-		}
-
-		$written = $this->writeArchive( $destination, $plan );
-
-		if ( $written instanceof WP_Error ) {
-			return $written;
-		}
-
-		return new ArchiveResultData(
-			file: $destination,
-			url: $this->pathToUrl( $destination ) ?? '',
-			type: 'application/zip',
-		);
+		return ( new ArchiveCreator( $this->wpfs, $this->sandbox, $this->policy, $this->scanner, $this->zipFactory ) )->create( $paths, $destination );
 	}
 
 	/**
-	 * List every entry of an archive (see `archive()`) and check the limits, without writing anything.
-	 *
-	 * @param string[] $paths       Resolved absolute paths to archive (no duplicates).
-	 * @param string   $destination Resolved absolute path of the zip, skipped while walking.
-	 *
-	 * @return array<string, string|null>|WP_Error Entry name => absolute file path, or null for a
-	 *                                             directory entry (its name ends with `/`).
-	 */
-	private function planArchive( array $paths, string $destination ): array|WP_Error
-	{
-		/** @var string[] $missing WP-relative paths that don't exist. */
-		$missing = [];
-
-		foreach ( $paths as $path ) {
-			if ( is_link( $path ) ) {
-				return new WP_Error(
-					code: 'is_symlink',
-					message: 'Symbolic links cannot be archived: ' . $this->fsPathToWpPath( $path ) . '.',
-					data: ['status' => 422]
-				);
-			}
-
-			if ( ! $this->wpfs->exists( $path ) ) {
-				$missing[] = (string) $this->fsPathToWpPath( $path );
-			}
-		}
-
-		if ( $missing !== [] ) {
-			return new WP_Error(
-				code: 'invalid_paths',
-				message: 'Some paths to archive do not exist: ' . implode( ', ', array_slice( $missing, 0, 10 ) )
-					. ( count( $missing ) > 10 ? ', ...' : '' ) . '.',
-				data: ['status' => 400, 'missing' => $missing]
-			);
-		}
-
-		$limits = $this->archiveLimits();
-
-		/** @var array<string, string|null> $entries */
-		$entries = [];
-
-		/** @var array<string, true> $top_names Lowercased top-level names already taken. */
-		$top_names   = [];
-		$total_bytes = 0;
-
-		foreach ( $paths as $path ) {
-			$name = $this->uniqueArchiveName( basename( $path ), $top_names );
-
-			if ( ! $this->wpfs->is_dir( $path ) ) {
-				$entries[ $name ] = $path;
-				$total_bytes     += (int) @filesize( $path );
-			} else {
-				$tree = $this->scanTree( $path );
-
-				if ( $tree === null ) {
-					return new WP_Error(
-						code: 'zip_failed',
-						message: 'Failed to list a directory to archive: ' . $this->fsPathToWpPath( $path ) . '.',
-						data: ['status' => 500]
-					);
-				}
-
-				$entries[ "$name/" ] = null;
-
-				foreach ( $tree as $rel => $type ) {
-					$abs = "$path/$rel";
-
-					// Never follow symlinks (loops, or links out of the tree); never include the zip itself.
-					if ( $type === 'l' || $this->isInside( $abs, $destination ) ) {
-						continue;
-					}
-
-					if ( $type === 'd' ) {
-						$entries[ "$name/$rel/" ] = null;
-					} else {
-						$entries[ "$name/$rel" ] = $abs;
-						$total_bytes            += (int) @filesize( $abs );
-					}
-				}
-			}
-
-			if ( count( $entries ) > $limits['max_entries'] ) {
-				return new WP_Error(
-					code: 'archive_too_many_entries',
-					message: "The archive would have more than {$limits['max_entries']} entries.",
-					data: ['status' => 413]
-				);
-			}
-
-			if ( $total_bytes > $limits['max_total_bytes'] ) {
-				return new WP_Error(
-					code: 'archive_too_large',
-					message: "The files to archive exceed {$limits['max_total_bytes']} bytes.",
-					data: ['status' => 413]
-				);
-			}
-		}
-
-		return $entries;
-	}
-
-	/**
-	 * `$name`, or `$name (2)`, `$name (3)`... (before the extension of a file) if already taken.
-	 *
-	 * @param array<string, true> $taken Lowercased names already used; `$name`'s result is added.
-	 */
-	private function uniqueArchiveName( string $name, array &$taken ): string
-	{
-		$candidate = $name;
-		$dot       = strrpos( $name, '.' );
-		$stem      = $dot === false || $dot === 0 ? $name : substr( $name, 0, $dot );
-		$extension = $dot === false || $dot === 0 ? '' : substr( $name, $dot );
-
-		for ( $i = 2; isset( $taken[ strtolower( $candidate ) ] ); $i++ ) {
-			$candidate = "$stem ($i)$extension";
-		}
-
-		$taken[ strtolower( $candidate ) ] = true;
-
-		return $candidate;
-	}
-
-	/**
-	 * Write a planned archive to `$destination` (must not exist). Files are added with
-	 * `ZipArchive::addFile()`, which streams them from disk when the archive is closed.
-	 * A partial archive is removed on failure.
-	 *
-	 * `ZipArchive` works on local paths (direct filesystem only; see the class docblock).
-	 *
-	 * @param array<string, string|null> $entries From `planArchive()`.
-	 */
-	private function writeArchive( string $destination, array $entries ): true|WP_Error
-	{
-		$failed = new WP_Error(
-			code: 'zip_failed',
-			message: 'Failed to create ZIP file.',
-			data: ['status' => 500]
-		);
-
-		$zip    = ( $this->zipFactory )();
-		$opened = $zip->open( $destination, ZipArchive::CREATE | ZipArchive::EXCL );
-
-		if ( $opened === ZipArchive::ER_EXISTS ) {
-			return new WP_Error(
-				code: 'archive_exists',
-				message: 'Archive already exists.',
-				data: ['status' => 409]
-			);
-		}
-
-		if ( $opened !== true ) {
-			return $failed;
-		}
-
-		$ok = true;
-
-		foreach ( $entries as $name => $file ) {
-			$name = (string) $name;
-			$ok   = $file === null
-				? $zip->addEmptyDir( rtrim( $name, '/' ) )
-				: $zip->addFile( $file, $name );
-
-			if ( ! $ok ) {
-				break;
-			}
-		}
-
-		if ( ! $ok ) {
-			$zip->unchangeAll();
-		}
-
-		// close() is where the archive is actually written; it can fail (disk full, permissions...).
-		$closed = @$zip->close();
-
-		if ( $ok && $closed ) {
-			return true;
-		}
-
-		clearstatcache( true, $destination );
-
-		if ( is_file( $destination ) ) {
-			@unlink( $destination );
-		}
-
-		return $failed;
-	}
-
-	/**
-	 * Archive creation limits, filterable with `file_explorer_archive_limits`.
-	 *
-	 * @return array{max_entries: int, max_total_bytes: int}
-	 */
-	private function archiveLimits(): array
-	{
-		$defaults = [
-			'max_entries'     => 10000,
-			'max_total_bytes' => 512 * 1024 * 1024,
-		];
-
-		/**
-		 * Filters the limits applied before creating an archive (checked before anything is written).
-		 *
-		 * @param array{max_entries: int, max_total_bytes: int} $limits Max entry count (files and
-		 *                                                              directories) and max total size
-		 *                                                              of the files, in bytes.
-		 */
-		$limits = apply_filters( 'file_explorer_archive_limits', $defaults );
-		$limits = is_array( $limits ) ? $limits : [];
-
-		return [
-			'max_entries'     => is_numeric( $limits['max_entries'] ?? null ) ? (int) $limits['max_entries'] : $defaults['max_entries'],
-			'max_total_bytes' => is_numeric( $limits['max_total_bytes'] ?? null ) ? (int) $limits['max_total_bytes'] : $defaults['max_total_bytes'],
-		];
-	}
-
-	/**
-	 * Extract a zip archive to a directory.
-	 *
-	 * The whole archive is checked before anything is written:
-	 * - every entry name must be a relative path without `..` segments, NUL/control characters
-	 *   or encoded traversal (backslashes count as separators); otherwise 422;
-	 * - entry count, total uncompressed size and compression ratio must stay within the
-	 *   `file_explorer_extract_limits` filter values; otherwise 413;
-	 * - no file entry may have a blocked file type (e.g. `.php`) and no entry may land on a
-	 *   protected path (`PathPolicy`); otherwise 403 (`blocked_file_type` / `protected_path`) and
-	 *   nothing is written;
-	 * - unless `$overwrite` is true, no entry may land on an existing file; otherwise 409 with the
-	 *   conflicting top-level names in `data['conflicts']`. A file and a directory never replace
-	 *   each other, even with `$overwrite`.
-	 *
-	 * Missing parent directories are created. Each entry is resolved right before it's written
-	 * and must stay inside the destination. Write failures are collected and returned as a 500
-	 * (`data['failed']` lists the entry names); entries written before the failure are kept.
+	 * Extract a zip archive to a directory. See `ArchiveExtractor::extract()` for the rules.
 	 *
 	 * @param string $zipPath     WP-relative path of the zip file.
 	 * @param string $destination WP-relative path of the destination directory (created if missing).
 	 * @param bool   $overwrite   Optional. Whether to overwrite existing files. Default false.
-	 *
-	 * @return ExtractResultData|WP_Error
 	 */
 	public function extractArchive( string $zipPath, string $destination, bool $overwrite = false ): ExtractResultData|WP_Error
 	{
-		if ( $zipPath === '' ) {
-			return new WP_Error(
-				code: 'zip_path_required',
-				message: 'No ZIP file provided.',
-				data: ['status' => 400]
-			);
-		}
-
-		if ( $destination === '' ) {
-			return new WP_Error(
-				code: 'destination_required',
-				message: 'No destination provided.',
-				data: ['status' => 400]
-			);
-		}
-
-		$denied = Capabilities::check( Capabilities::WRITE );
-
-		if ( $denied instanceof WP_Error ) {
-			return $denied;
-		}
-
-		$zipPath = $this->resolve( $zipPath );
-
-		if ( $zipPath instanceof WP_Error ) {
-			return $zipPath;
-		}
-
-		$destination = $this->resolve( $destination );
-
-		if ( $destination instanceof WP_Error ) {
-			return $destination;
-		}
-
-		if ( ! $this->wpfs->exists( $zipPath ) || ! $this->wpfs->is_file( $zipPath ) ) {
-			return new WP_Error(
-				code: 'zip_missing',
-				message: 'ZIP file does not exist.',
-				data: ['status' => 404]
-			);
-		}
-
-		if ( $this->wpfs->exists( $destination ) && ! $this->wpfs->is_dir( $destination ) ) {
-			return new WP_Error(
-				code: 'not_a_directory',
-				message: 'Destination is not a directory.',
-				data: ['status' => 400]
-			);
-		}
-
-		// Direct filesystem only (see the class docblock): the zip is read in place.
-		$zip = new ZipArchive();
-
-		if ( $zip->open( $zipPath, ZipArchive::RDONLY ) !== true ) {
-			return new WP_Error(
-				code: 'zip_open_failed',
-				message: 'Failed to open ZIP file.',
-				data: ['status' => 422]
-			);
-		}
-
-		try {
-			return $this->extractOpenedZip( $zip, $destination, $overwrite );
-		} finally {
-			$zip->close();
-		}
-	}
-
-	/**
-	 * Check, then extract an opened zip into `$destination` (see `extractArchive()`).
-	 *
-	 * @param ZipArchive $zip         The opened archive.
-	 * @param string     $destination Resolved absolute destination directory.
-	 * @param bool       $overwrite   Whether to overwrite existing files.
-	 */
-	private function extractOpenedZip( ZipArchive $zip, string $destination, bool $overwrite ): ExtractResultData|WP_Error
-	{
-		$plan = $this->planExtraction( $zip, $destination );
-
-		if ( $plan instanceof WP_Error ) {
-			return $plan;
-		}
-
-		$free_space = @disk_free_space( $this->wpfs->is_dir( $destination ) ? $destination : $this->basePath );
-
-		if ( is_float( $free_space ) && $free_space < $plan['total_bytes'] ) {
-			return new WP_Error(
-				code: 'insufficient_storage',
-				message: 'Not enough free disk space to extract the archive.',
-				data: ['status' => 507]
-			);
-		}
-
-		/** @var array<string, true> $conflicts Top-level names of conflicting entries. */
-		$conflicts = [];
-
-		foreach ( $plan['dirs'] as $rel => $_ ) {
-			$target = "$destination/$rel";
-
-			if ( $this->wpfs->exists( $target ) && ! $this->wpfs->is_dir( $target ) ) {
-				$conflicts[ explode( '/', $rel, 2 )[0] ] = true;
-			}
-		}
-
-		foreach ( $plan['files'] as $rel => $_ ) {
-			$target = "$destination/$rel";
-
-			if ( $this->wpfs->exists( $target ) && ( ! $overwrite || $this->wpfs->is_dir( $target ) ) ) {
-				$conflicts[ explode( '/', $rel, 2 )[0] ] = true;
-			}
-		}
-
-		if ( $conflicts !== [] ) {
-			$names = array_keys( $conflicts );
-
-			return new WP_Error(
-				code: 'target_exists',
-				message: 'Some archive entries already exist at the destination: ' . implode( ', ', $names ) . '.',
-				data: ['status' => 409, 'conflicts' => $names]
-			);
-		}
-
-		if ( ! $this->makeDirectory( $destination ) ) {
-			return new WP_Error(
-				code: 'extract_failed',
-				message: 'Failed to create the destination directory.',
-				data: ['status' => 500]
-			);
-		}
-
-		$real_destination = realpath( $destination );
-
-		if ( $real_destination === false ) {
-			return new WP_Error(
-				code: 'extract_failed',
-				message: 'Failed to create the destination directory.',
-				data: ['status' => 500]
-			);
-		}
-
-		$real_destination = rtrim( wp_normalize_path( $real_destination ), '/' );
-
-		// Every entry must stay inside the destination, including through existing symlinks.
-		foreach ( array_merge( array_keys( $plan['dirs'] ), array_keys( $plan['files'] ) ) as $rel ) {
-			if ( $this->resolveArchiveEntry( $destination, $real_destination, (string) $rel ) === null ) {
-				return new WP_Error(
-					code: 'unsafe_path',
-					message: "Archive entry \"$rel\" would be extracted outside the destination.",
-					data: ['status' => 403]
-				);
-			}
-		}
-
-		/** @var string[] $failed */
-		$failed = [];
-
-		foreach ( $plan['dirs'] as $rel => $_ ) {
-			$rel  = (string) $rel;
-			$path = $this->resolveArchiveEntry( $destination, $real_destination, $rel );
-
-			if ( $path === null || ! $this->makeDirectory( $path ) ) {
-				$failed[] = "$rel/";
-			}
-		}
-
-		foreach ( $plan['files'] as $rel => $entry ) {
-			$rel  = (string) $rel;
-			$path = $this->resolveArchiveEntry( $destination, $real_destination, $rel );
-
-			if (
-				$path === null
-				|| ! $this->makeDirectory( wp_normalize_path( dirname( $path ) ) )
-				|| ! $this->writeZipEntry( $zip, $entry['index'], $entry['size'], $path, $overwrite )
-			) {
-				$failed[] = $rel;
-			}
-		}
-
-		if ( $failed !== [] ) {
-			return new WP_Error(
-				code: 'extract_failed',
-				message: 'Failed to extract some archive entries: ' . implode( ', ', array_slice( $failed, 0, 10 ) )
-					. ( count( $failed ) > 10 ? ', ...' : '' ) . '.',
-				data: ['status' => 500, 'failed' => $failed]
-			);
-		}
-
-		clearstatcache();
-
-		/** @var FsItemData[] $top_level_items */
-		$top_level_items = [];
-
-		foreach ( $plan['top'] as $name => $type ) {
-			$path        = "$destination/$name";
-			$permsn      = @fileperms( $path );
-			$file_size   = @filesize( $path );
-			$lastmodunix = @filemtime( $path );
-
-			$top_level_items[] = new FsItemData(
-				name: (string) $name,
-				wppath: $this->fsPathToWpPath( $path ),
-				permsn: $permsn === false ? '' : substr( sprintf( '%o', $permsn ), -4 ),
-				size: $file_size === false ? null : $file_size,
-				lastmodunix: $lastmodunix === false ? null : $lastmodunix,
-				type: $type,
-			);
-		}
-
-		return new ExtractResultData(
-			dir: $this->fsPathToWpPath( $destination ) ?? '/',
-			items: $top_level_items,
-		);
-	}
-
-	/**
-	 * Validate every entry of a zip and build the extraction plan, without writing anything.
-	 *
-	 * @return array{
-	 *     dirs: array<string, true>,
-	 *     files: array<string, array{index: int, size: int}>,
-	 *     top: array<string, 'd'|'f'>,
-	 *     total_bytes: int
-	 * }|WP_Error `dirs` holds explicit and implicit (parent) directories, keyed by relative path.
-	 *             The whole archive is refused (nothing is written) if any entry is unsafe (422),
-	 *             has a blocked file type (403 `blocked_file_type`) or would land on a protected
-	 *             path (403 `protected_path`); `data['entries']` lists the offending entry names.
-	 *
-	 * @param ZipArchive $zip         The opened archive.
-	 * @param string     $destination Resolved absolute destination directory.
-	 */
-	private function planExtraction( ZipArchive $zip, string $destination ): array|WP_Error
-	{
-		$limits = $this->extractLimits();
-
-		if ( $zip->numFiles > $limits['max_entries'] ) {
-			return new WP_Error(
-				code: 'archive_too_many_entries',
-				message: "Archive has more than {$limits['max_entries']} entries.",
-				data: ['status' => 413]
-			);
-		}
-
-		/** @var array<string, true> $dirs */
-		$dirs = [];
-
-		/** @var array<string, array{index: int, size: int}> $files */
-		$files = [];
-
-		/** @var array<string, 'd'|'f'> $top */
-		$top = [];
-
-		/** @var string[] $unsafe */
-		$unsafe = [];
-
-		/** @var string[] $blocked Entries with a blocked file type (`PathPolicy`). */
-		$blocked = [];
-
-		/** @var string[] $protected Entries that would land on a protected path. */
-		$protected = [];
-
-		$total_bytes      = 0;
-		$compressed_bytes = 0;
-
-		for ( $i = 0; $i < $zip->numFiles; $i++ ) {
-			$stat = $zip->statIndex( $i );
-
-			if ( $stat === false ) {
-				return new WP_Error(
-					code: 'zip_invalid',
-					message: 'Failed to read an archive entry.',
-					data: ['status' => 422]
-				);
-			}
-
-			$name = (string) $stat['name'];
-			$rel  = $this->safeArchiveEntryPath( $name );
-
-			if ( $rel === null ) {
-				$unsafe[] = $name;
-				continue;
-			}
-
-			if ( $rel === '' ) {
-				continue; // e.g. "./"
-			}
-
-			$is_dir   = str_ends_with( str_replace( '\\', '/', $name ), '/' );
-			$segments = explode( '/', $rel );
-
-			if ( ! $is_dir && $this->policy->blockedExtension( (string) end( $segments ) ) !== null ) {
-				$blocked[] = $name;
-				continue;
-			}
-
-			if ( $this->policy->isProtected( "$destination/$rel" ) ) {
-				$protected[] = $name;
-				continue;
-			}
-
-			// Every ancestor is an (implicit) directory.
-			for ( $depth = 1; $depth < count( $segments ); $depth++ ) {
-				$dirs[ implode( '/', array_slice( $segments, 0, $depth ) ) ] = true;
-			}
-
-			if ( $is_dir ) {
-				$dirs[ $rel ] = true;
-			} elseif ( isset( $files[ $rel ] ) ) {
-				$unsafe[] = $name; // Duplicate after normalization (e.g. `a/b` and `a\b`).
-				continue;
-			} else {
-				$files[ $rel ] = [ 'index' => $i, 'size' => (int) $stat['size'] ];
-				$total_bytes  += (int) $stat['size'];
-			}
-
-			$compressed_bytes += (int) $stat['comp_size'];
-
-			$top[ $segments[0] ] = ( count( $segments ) > 1 || $is_dir ) ? 'd' : ( $top[ $segments[0] ] ?? 'f' );
-		}
-
-		// A path can't be both a file and a directory.
-		foreach ( $files as $rel => $_ ) {
-			if ( isset( $dirs[ $rel ] ) ) {
-				$unsafe[] = (string) $rel;
-			}
-		}
-
-		if ( $unsafe !== [] ) {
-			return new WP_Error(
-				code: 'unsafe_archive_entry',
-				message: 'Archive contains unsafe or conflicting entry names: ' . implode( ', ', array_slice( $unsafe, 0, 10 ) )
-					. ( count( $unsafe ) > 10 ? ', ...' : '' ) . '.',
-				data: ['status' => 422, 'entries' => $unsafe]
-			);
-		}
-
-		if ( $blocked !== [] ) {
-			return new WP_Error(
-				code: 'blocked_file_type',
-				message: 'Archive contains file types that can be executed or configure the server: '
-					. implode( ', ', array_slice( $blocked, 0, 10 ) ) . ( count( $blocked ) > 10 ? ', ...' : '' ) . '.',
-				data: ['status' => 403, 'entries' => $blocked]
-			);
-		}
-
-		if ( $protected !== [] ) {
-			return new WP_Error(
-				code: 'protected_path',
-				message: 'Archive entries would overwrite protected paths: '
-					. implode( ', ', array_slice( $protected, 0, 10 ) ) . ( count( $protected ) > 10 ? ', ...' : '' ) . '.',
-				data: ['status' => 403, 'entries' => $protected]
-			);
-		}
-
-		if ( $total_bytes > $limits['max_total_bytes'] ) {
-			return new WP_Error(
-				code: 'archive_too_large',
-				message: "Archive uncompressed size exceeds {$limits['max_total_bytes']} bytes.",
-				data: ['status' => 413]
-			);
-		}
-
-		if (
-			$total_bytes > $limits['ratio_threshold_bytes']
-			&& ( $compressed_bytes === 0 || $total_bytes / $compressed_bytes > $limits['max_ratio'] )
-		) {
-			return new WP_Error(
-				code: 'archive_ratio_exceeded',
-				message: "Archive compression ratio exceeds {$limits['max_ratio']}.",
-				data: ['status' => 413]
-			);
-		}
-
-		return [
-			'dirs'        => $dirs,
-			'files'       => $files,
-			'top'         => $top,
-			'total_bytes' => $total_bytes,
-		];
-	}
-
-	/**
-	 * Archive extraction limits, filterable with `file_explorer_extract_limits`.
-	 *
-	 * @return array{max_entries: int, max_total_bytes: int, max_ratio: float, ratio_threshold_bytes: int}
-	 */
-	private function extractLimits(): array
-	{
-		$defaults = [
-			'max_entries'           => 10000,
-			'max_total_bytes'       => 512 * 1024 * 1024,
-			'max_ratio'             => 100.0,
-			// The ratio check only applies above this uncompressed size, so small, highly
-			// compressible files (e.g. a text file of repeated lines) aren't rejected.
-			'ratio_threshold_bytes' => 1024 * 1024,
-		];
-
-		/**
-		 * Filters the limits applied before extracting an archive (checked before anything is written).
-		 *
-		 * @param array{
-		 *     max_entries: int,
-		 *     max_total_bytes: int,
-		 *     max_ratio: float,
-		 *     ratio_threshold_bytes: int
-		 * } $limits Max entry count, max total uncompressed bytes, max uncompressed/compressed
-		 *           ratio, and the uncompressed size above which the ratio check applies.
-		 */
-		$limits = apply_filters( 'file_explorer_extract_limits', $defaults );
-		$limits = is_array( $limits ) ? $limits : [];
-
-		return [
-			'max_entries'           => is_numeric( $limits['max_entries'] ?? null ) ? (int) $limits['max_entries'] : $defaults['max_entries'],
-			'max_total_bytes'       => is_numeric( $limits['max_total_bytes'] ?? null ) ? (int) $limits['max_total_bytes'] : $defaults['max_total_bytes'],
-			'max_ratio'             => is_numeric( $limits['max_ratio'] ?? null ) ? (float) $limits['max_ratio'] : $defaults['max_ratio'],
-			'ratio_threshold_bytes' => is_numeric( $limits['ratio_threshold_bytes'] ?? null ) ? (int) $limits['ratio_threshold_bytes'] : $defaults['ratio_threshold_bytes'],
-		];
-	}
-
-	/**
-	 * Normalize a zip entry name to a safe relative path.
-	 *
-	 * Backslashes count as separators; empty and `.` segments are dropped.
-	 *
-	 * @return string|null The relative path without leading/trailing slashes (`''` for e.g. `./`),
-	 *                     or null if the name is unsafe: empty, NUL/control characters, absolute
-	 *                     (`/x`, `\\x`, `C:/x`, `C:x`), a `..` segment, an encoded traversal
-	 *                     segment, or (on Windows) a `:` anywhere (alternate data streams).
-	 */
-	private function safeArchiveEntryPath( string $name ): ?string
-	{
-		if ( $name === '' || $this->hasControlChars( $name ) ) {
-			return null;
-		}
-
-		$name = str_replace( '\\', '/', $name );
-
-		if ( str_starts_with( $name, '/' ) || preg_match( '/^[A-Za-z]:/', $name ) === 1 ) {
-			return null;
-		}
-
-		if ( PHP_OS_FAMILY === 'Windows' && str_contains( $name, ':' ) ) {
-			return null;
-		}
-
-		/** @var string[] $segments */
-		$segments = [];
-
-		foreach ( explode( '/', $name ) as $segment ) {
-			if ( $segment === '' || $segment === '.' ) {
-				continue;
-			}
-
-			if ( $segment === '..' || $this->isEncodedTraversal( $segment ) ) {
-				return null;
-			}
-
-			$segments[] = $segment;
-		}
-
-		return implode( '/', $segments );
-	}
-
-	/**
-	 * Resolve an archive entry inside the destination with the sandbox resolver.
-	 *
-	 * @param string $destination     Resolved absolute destination directory.
-	 * @param string $realDestination Canonical (`realpath()`ed, normalized) destination.
-	 * @param string $rel             Entry path from `safeArchiveEntryPath()`.
-	 *
-	 * @return string|null Absolute path, or null if it's rejected by `resolve()`, lies outside the
-	 *                     destination, or its longest existing ancestor resolves (through a
-	 *                     symlink) outside the canonical destination.
-	 */
-	private function resolveArchiveEntry( string $destination, string $realDestination, string $rel ): ?string
-	{
-		$destination_wp = $this->fsPathToWpPath( $destination );
-
-		if ( $destination_wp === null ) {
-			return null;
-		}
-
-		$path = $this->resolve( rtrim( $destination_wp, '/' ) . "/$rel" );
-
-		if ( $path instanceof WP_Error || ! $this->isInside( $path, $destination ) ) {
-			return null;
-		}
-
-		$real_ancestor = $this->realAncestor( $path );
-
-		if ( $real_ancestor === false || ! $this->isInside( $real_ancestor, $realDestination ) ) {
-			return null;
-		}
-
-		return $path;
-	}
-
-	/**
-	 * Write one zip entry to `$path`, streamed from the archive (direct filesystem only).
-	 *
-	 * The entry is read up to its declared size plus one byte, so a lying header can't make it
-	 * write more than was checked against the limits. A partial file is removed.
-	 *
-	 * @return bool Whether exactly `$size` bytes were written.
-	 */
-	private function writeZipEntry( ZipArchive $zip, int $index, int $size, string $path, bool $overwrite ): bool
-	{
-		// Re-check right before writing (the tree may have changed since the conflict check).
-		if ( $this->wpfs->exists( $path ) && ( ! $overwrite || $this->wpfs->is_dir( $path ) ) ) {
-			return false;
-		}
-
-		$in = $zip->getStreamIndex( $index );
-
-		if ( $in === false ) {
-			return false;
-		}
-
-		$out = @fopen( $path, 'wb' );
-
-		if ( $out === false ) {
-			fclose( $in );
-			return false;
-		}
-
-		$written = stream_copy_to_stream( $in, $out, $size + 1 );
-
-		fclose( $in );
-		fclose( $out );
-
-		if ( $written !== $size ) {
-			if ( $this->wpfs->is_file( $path ) ) {
-				$this->wpfs->delete( $path );
-			}
-
-			return false;
-		}
-
-		$this->wpfs->chmod( $path, FS_CHMOD_FILE );
-
-		return true;
-	}
-
-	/**
-	 * The first WP_Error among policy check results, or null if all passed.
-	 */
-	private function firstError( true|WP_Error ...$results ): ?WP_Error
-	{
-		return array_find( $results, static fn ( true|WP_Error $result ): bool => $result instanceof WP_Error );
+		return ( new ArchiveExtractor( $this->wpfs, $this->sandbox, $this->policy ) )->extract( $zipPath, $destination, $overwrite );
 	}
 
 	/**
@@ -2240,7 +1365,7 @@ final class FileSystemService
 	 * and nothing that would land on a protected path.
 	 *
 	 * @param string                     $destinationDir Resolved absolute destination directory.
-	 * @param array<string, 'd'|'f'|'l'> $tree           `scanTree()` of the source directory.
+	 * @param array<string, 'd'|'f'|'l'> $tree           `TreeScanner::scan()` of the source directory.
 	 */
 	private function checkTreeCreate( string $destinationDir, array $tree ): true|WP_Error
 	{
@@ -2274,10 +1399,10 @@ final class FileSystemService
 
 		foreach ( $forms( $source ) as $from ) {
 			foreach ( $forms( $destination ) as $to ) {
-				if ( $this->isInside( $to, $from ) || $this->isInside( $from, $to ) ) {
+				if ( $this->sandbox->isInside( $to, $from ) || $this->sandbox->isInside( $from, $to ) ) {
 					return new WP_Error(
 						code: 'invalid_destination',
-						message: 'The destination cannot be the source, be inside it, or contain it.',
+						message: __( 'The destination cannot be the source, be inside it, or contain it.', 'file-explorer' ),
 						data: ['status' => 400]
 					);
 				}
@@ -2290,7 +1415,7 @@ final class FileSystemService
 	/**
 	 * Checks before writing to `$destination` with copy or move.
 	 *
-	 * If it exists: 409 `target_exists` without `$overwrite`; 409 `target_type_mismatch` if a
+	 * If it exists: 409 `target_exists` without `$overwrite`; 403 without the delete capability; 409 `target_type_mismatch` if a
 	 * file would replace a directory or the other way round; and, since it will be deleted,
 	 * the same protected-path checks as `delete()` (403).
 	 *
@@ -2307,9 +1432,16 @@ final class FileSystemService
 		if ( ! $overwrite ) {
 			return new WP_Error(
 				code: 'target_exists',
-				message: 'File or directory already exists at destination.',
+				message: __( 'File or directory already exists at destination.', 'file-explorer' ),
 				data: ['status' => 409]
 			);
+		}
+
+		// Replacing destroys the old item, so it needs the delete capability too.
+		$denied = Capabilities::check( Capabilities::DELETE );
+
+		if ( $denied instanceof WP_Error ) {
+			return $denied;
 		}
 
 		$destination_is_dir = ! is_link( $destination ) && $this->wpfs->is_dir( $destination );
@@ -2318,8 +1450,8 @@ final class FileSystemService
 			return new WP_Error(
 				code: 'target_type_mismatch',
 				message: $sourceIsDir
-					? 'A file exists at the destination; a directory cannot replace it.'
-					: 'A directory exists at the destination; a file cannot replace it.',
+					? __( 'A file exists at the destination; a directory cannot replace it.', 'file-explorer' )
+					: __( 'A directory exists at the destination; a file cannot replace it.', 'file-explorer' ),
 				data: ['status' => 409]
 			);
 		}
@@ -2383,13 +1515,13 @@ final class FileSystemService
 	}
 
 	/**
-	 * Copy a directory tree (from `scanTree()`, without symlinks) to a new directory.
+	 * Copy a directory tree (from `TreeScanner::scan()`, without symlinks) to a new directory.
 	 *
 	 * Directories get `FS_CHMOD_DIR` and files `FS_CHMOD_FILE`, like WP core's `copy_dir()`.
 	 *
 	 * @param string                     $source      Resolved absolute source directory.
 	 * @param string                     $destination Resolved absolute destination (must not exist).
-	 * @param array<string, 'd'|'f'|'l'> $tree        `scanTree( $source )`.
+	 * @param array<string, 'd'|'f'|'l'> $tree        `TreeScanner::scan( $source )`.
 	 *
 	 * @return bool Whether everything was copied (a partial copy is left for the caller to remove).
 	 */
@@ -2440,7 +1572,7 @@ final class FileSystemService
 			return $this->wpfs->delete( $path, false, 'f' );
 		}
 
-		$tree = $this->scanTree( $path );
+		$tree = $this->scanner->scan( $path );
 
 		if ( $tree === null ) {
 			return false;
@@ -2471,30 +1603,6 @@ final class FileSystemService
 	private function deleteLink( string $path ): bool
 	{
 		return @unlink( $path ) || @rmdir( $path );
-	}
-
-	/**
-	 * Create a directory and its missing parents inside the sandbox root.
-	 *
-	 * @param string $dir Absolute normalized path without trailing slash.
-	 */
-	private function makeDirectory( string $dir ): bool
-	{
-		if ( $this->wpfs->is_dir( $dir ) ) {
-			return true;
-		}
-
-		if ( ! $this->isInside( $dir, $this->basePath ) || $dir === $this->basePath ) {
-			return false;
-		}
-
-		$parent = wp_normalize_path( dirname( $dir ) );
-
-		if ( $parent !== $dir && ! $this->makeDirectory( $parent ) ) {
-			return false;
-		}
-
-		return $this->wpfs->mkdir( $dir, FS_CHMOD_DIR ) || $this->wpfs->is_dir( $dir );
 	}
 
 	/**
@@ -2539,7 +1647,7 @@ final class FileSystemService
 		if ( $path === '' ) {
 			return new WP_Error(
 				code: 'invalid_path',
-				message: 'No path provided.',
+				message: __( 'No path provided.', 'file-explorer' ),
 				data: ['status' => 400]
 			);
 		}
@@ -2563,7 +1671,7 @@ final class FileSystemService
 			return $denied;
 		}
 
-		$path = $this->resolve( $path );
+		$path = $this->sandbox->resolve( $path );
 
 		if ( $path instanceof WP_Error ) {
 			return $path;
@@ -2578,7 +1686,7 @@ final class FileSystemService
 		if ( ! $this->wpfs->exists( $path ) ) {
 			return new WP_Error(
 				code: 'not_found',
-				message: 'Path does not exist.',
+				message: __( 'Path does not exist.', 'file-explorer' ),
 				data: ['status' => 404]
 			);
 		}
@@ -2591,7 +1699,7 @@ final class FileSystemService
 			if ( $item_mode === null ) {
 				return new WP_Error(
 					code: 'mode_required',
-					message: 'No permission mode provided.',
+					message: __( 'No permission mode provided.', 'file-explorer' ),
 					data: ['status' => 400]
 				);
 			}
@@ -2605,7 +1713,11 @@ final class FileSystemService
 			if ( ! $this->wpfs->chmod( $path, $item_mode, false ) ) {
 				return new WP_Error(
 					code: 'chmod_failed',
-					message: 'Failed to change permissions to ' . sprintf( '%04o', $item_mode ) . '.',
+					message: sprintf(
+						/* translators: %s: permission mode, e.g. 0755 */
+						__( 'Failed to change permissions to %s.', 'file-explorer' ),
+						sprintf( '%04o', $item_mode ),
+					),
 					data: ['status' => 500]
 				);
 			}
@@ -2622,17 +1734,8 @@ final class FileSystemService
 			return $unsafe;
 		}
 
-		$tree = $this->scanTree( $path );
-
-		if ( $tree === null ) {
-			return new WP_Error(
-				code: 'chmod_failed',
-				message: 'Failed to list the directory.',
-				data: ['status' => 500]
-			);
-		}
-
-		$denied = $this->checkTreeModify( $path, $tree );
+		$tree   = $this->scanForChange( $path, 'chmod_failed' );
+		$denied = $tree instanceof WP_Error ? $tree : $this->checkTreeModify( $path, $tree );
 
 		if ( $denied instanceof WP_Error ) {
 			return $denied;
@@ -2650,19 +1753,23 @@ final class FileSystemService
 			$item = "$path/$rel";
 
 			if ( ! $this->wpfs->chmod( $item, $type === 'd' ? $dir_mode : $file_mode, false ) ) {
-				$failed[] = (string) $this->fsPathToWpPath( $item );
+				$failed[] = (string) $this->sandbox->fsPathToWpPath( $item );
 			}
 		}
 
 		if ( ! $this->wpfs->chmod( $path, $dir_mode, false ) ) {
-			$failed[] = (string) $this->fsPathToWpPath( $path );
+			$failed[] = (string) $this->sandbox->fsPathToWpPath( $path );
 		}
 
 		if ( $failed !== [] ) {
 			return new WP_Error(
 				code: 'chmod_failed',
-				message: 'Failed to change permissions of ' . count( $failed ) . ' item(s): '
-					. implode( ', ', array_slice( $failed, 0, 10 ) ) . ( count( $failed ) > 10 ? ', ...' : '' ) . '.',
+				message: sprintf(
+					/* translators: 1: number of items, 2: list of paths */
+					__( 'Failed to change permissions of %1$d item(s): %2$s.', 'file-explorer' ),
+					count( $failed ),
+					MessageFormat::names( $failed ),
+				),
 				data: ['status' => 500, 'failed' => $failed]
 			);
 		}
@@ -2683,8 +1790,12 @@ final class FileSystemService
 		if ( preg_match( '/^0?[0-7]{3}$/D', $raw ) !== 1 ) {
 			return new WP_Error(
 				code: 'invalid_permission',
-				message: "Invalid permission value for $param: \"$raw\". Use three octal digits with an optional leading 0 "
-					. '(e.g. "755" or "0644"). Setuid, setgid and sticky bits are not allowed.',
+				message: sprintf(
+					/* translators: 1: parameter name, 2: value sent */
+					__( 'Invalid permission value for %1$s: "%2$s". Use three octal digits with an optional leading 0 (e.g. "755" or "0644"). Setuid, setgid and sticky bits are not allowed.', 'file-explorer' ),
+					$param,
+					$raw,
+				),
 				data: ['status' => 400]
 			);
 		}
@@ -2707,8 +1818,14 @@ final class FileSystemService
 
 		return new WP_Error(
 			code: 'unsafe_permission',
-			message: sprintf( '%04o', $mode ) . ' would remove the owner\'s read' . ( $isDir ? ' or execute' : '' )
-				. ' permission from ' . ( $isDir ? 'directories' : 'files' ) . ', which can lock the site out. Send force=true to apply it anyway.',
+			message: sprintf(
+				$isDir
+					/* translators: %s: permission mode, e.g. 0755 */
+					? __( '%s would remove the owner\'s read or execute permission from directories, which can lock the site out. Send force=true to apply it anyway.', 'file-explorer' )
+					/* translators: %s: permission mode, e.g. 0644 */
+					: __( '%s would remove the owner\'s read permission from files, which can lock the site out. Send force=true to apply it anyway.', 'file-explorer' ),
+				sprintf( '%04o', $mode ),
+			),
 			data: ['status' => 400]
 		);
 	}
@@ -2734,7 +1851,7 @@ final class FileSystemService
 
 		return new FsItemData(
 			name: basename( $absPath ),
-			wppath: $this->fsPathToWpPath( $absPath ),
+			wppath: $this->sandbox->fsPathToWpPath( $absPath ),
 			permsn: $file_permsn === false ? '' : substr( sprintf( '%o', $file_permsn ), -4 ),
 			size: $file_size === false ? null : $file_size,
 			lastmodunix: $lastmodunix === false ? null : $lastmodunix,
@@ -2755,84 +1872,48 @@ final class FileSystemService
 	}
 
 	/**
-	 * Every item under a directory, parents before children.
+	 * Scan a directory that a recursive operation (copy, delete, chmod, overwrite) will process.
 	 *
-	 * Symlinks are reported as `'l'` and never descended into, so callers can't be led outside
-	 * the tree (`dirlist()` reports a symlink to a directory as a directory).
+	 * @param string $dir       Resolved absolute directory.
+	 * @param string $errorCode Error code to use if the directory can't be listed.
 	 *
-	 * @param string $dir Resolved absolute directory.
-	 *
-	 * @return array<string, 'd'|'f'|'l'>|null Types keyed by path relative to `$dir`, or null if a
-	 *                                          directory couldn't be listed.
+	 * @return array<string, 'd'|'f'|'l'>|WP_Error `TreeScanner::scan()` result; 500 `$errorCode`; or
+	 *                                             413 `too_many_items` above the limit.
 	 */
-	private function scanTree( string $dir ): ?array
+	private function scanForChange( string $dir, string $errorCode ): array|WP_Error
 	{
-		$list = $this->wpfs->dirlist( $dir, true, false );
+		/**
+		 * Filters the maximum number of items (files, directories and symlinks, all levels) that one
+		 * recursive copy, delete, chmod or overwrite may process. Checked before anything changes.
+		 *
+		 * @param int $max_items Default 50000.
+		 */
+		$max_items = apply_filters( 'file_explorer_max_tree_items', 50000 );
+		$max_items = is_numeric( $max_items ) && (int) $max_items > 0 ? (int) $max_items : 50000;
 
-		if ( ! is_array( $list ) ) {
-			return null;
+		$tree = $this->scanner->scan( $dir, $max_items );
+
+		if ( $tree === null ) {
+			return new WP_Error(
+				code: $errorCode,
+				message: __( 'Failed to list the directory.', 'file-explorer' ),
+				data: ['status' => 500]
+			);
 		}
 
-		/** @var array<string, 'd'|'f'|'l'> $entries */
-		$entries = [];
-
-		$real_dir = PHP_OS_FAMILY === 'Windows' ? realpath( $dir ) : false;
-
-		foreach ( $list as $name => $info ) {
-			$name = (string) $name;
-			$abs  = "$dir/$name";
-
-			if ( is_link( $abs ) ) {
-				$entries[ $name ] = 'l';
-				continue;
-			}
-
-			if ( ( $info['type'] ?? 'f' ) !== 'd' ) {
-				$entries[ $name ] = 'f';
-				continue;
-			}
-
-			if ( $real_dir !== false && $this->isWindowsJunction( $abs, $real_dir, $name ) ) {
-				$entries[ $name ] = 'l';
-				continue;
-			}
-
-			$entries[ $name ] = 'd';
-			$children         = $this->scanTree( $abs );
-
-			if ( $children === null ) {
-				return null;
-			}
-
-			foreach ( $children as $rel => $type ) {
-				$entries[ "$name/$rel" ] = $type;
-			}
+		if ( count( $tree ) > $max_items ) {
+			return new WP_Error(
+				code: 'too_many_items',
+				message: sprintf(
+					/* translators: %d: number of items */
+					__( 'The directory has more than %d items. Process its subdirectories separately.', 'file-explorer' ),
+					$max_items,
+				),
+				data: ['status' => 413]
+			);
 		}
 
-		return $entries;
-	}
-
-	/**
-	 * Whether a directory entry is a Windows junction (or other reparse point to a directory).
-	 *
-	 * PHP's `is_link()` is false for junctions, but `realpath()` resolves them: a plain
-	 * subdirectory's real path is its parent's real path plus its name.
-	 *
-	 * @param string $abs     Absolute path of the entry.
-	 * @param string $realDir `realpath()` of the parent directory.
-	 * @param string $name    Entry name.
-	 */
-	private function isWindowsJunction( string $abs, string $realDir, string $name ): bool
-	{
-		$real = realpath( $abs );
-
-		if ( $real === false ) {
-			return true; // A dangling junction.
-		}
-
-		$expected = rtrim( wp_normalize_path( $realDir ), '/' ) . '/' . $name;
-
-		return strtolower( wp_normalize_path( $real ) ) !== strtolower( $expected );
+		return $tree;
 	}
 
 	/**
@@ -2841,20 +1922,16 @@ final class FileSystemService
 	 * `PathPolicy::checkModify( includeContents: true )` doesn't scan for.
 	 *
 	 * @param string                          $dir  Resolved absolute directory.
-	 * @param array<string, 'd'|'f'|'l'>|null $tree Optional. `scanTree( $dir )`, if already done.
+	 * @param array<string, 'd'|'f'|'l'>|null $tree Optional. `TreeScanner::scan( $dir )`, if already done.
 	 *
-	 * @return true|WP_Error 403 `protected_path` (or 500 if the tree can't be listed).
+	 * @return true|WP_Error 403 `protected_path` (or a `scanForChange()` error).
 	 */
 	private function checkTreeModify( string $dir, ?array $tree = null ): true|WP_Error
 	{
-		$tree ??= $this->scanTree( $dir );
+		$tree ??= $this->scanForChange( $dir, 'list_failed' );
 
-		if ( $tree === null ) {
-			return new WP_Error(
-				code: 'list_failed',
-				message: 'Failed to list the directory.',
-				data: ['status' => 500]
-			);
+		if ( $tree instanceof WP_Error ) {
+			return $tree;
 		}
 
 		foreach ( $tree as $rel => $_ ) {
@@ -2869,247 +1946,23 @@ final class FileSystemService
 	}
 
 	/**
-	 * Resolve a client-supplied WP-relative path to a canonical absolute path inside the sandbox.
-	 *
-	 * This is the only sandbox check; every public method runs its paths through it.
-	 *
-	 * Rules:
-	 * - The path is validated, never rewritten: names such as `100% done.txt` or `a  b.txt` stay as sent.
-	 * - NUL bytes and other control characters are rejected (400).
-	 * - Backslashes count as separators (`wp_normalize_path()`). A leading slash is optional;
-	 *   empty, `/` and `.` segments are ignored, so `''` and `/` both mean the root.
-	 * - `..` is resolved lexically. A `..` that would climb above the root is rejected (403)
-	 *   instead of being clamped, so traversal attempts stay visible.
-	 * - A segment that URL-decodes to a separator, `.`, `..` or a control character
-	 *   (e.g. `..%2F..`) is rejected (400), in case anything downstream decodes it.
-	 * - Symlinks: the longest existing ancestor of the result (the result itself if it exists,
-	 *   including a dangling symlink) is `realpath()`ed and must lie inside the canonical root,
-	 *   so existing items and new children of a symlink that points outside are treated the same
-	 *   way: rejected (403). Hosts whose e.g. `wp-content/uploads` is a symlink can opt in with
-	 *   the `file_explorer_allow_symlink_escape` filter.
+	 * Resolve a WP-relative path inside the sandbox. See `PathSandbox::resolve()` for the rules.
 	 *
 	 * @param string $wpPath Path relative to the sandbox root, e.g. `/wp-content/uploads/a.txt`.
 	 *
-	 * @return string|WP_Error Absolute normalized path (built on the root as given, i.e. `ABSPATH`)
-	 *                         without trailing slash, or WP_Error (400 invalid, 403 outside).
+	 * @return string|WP_Error Absolute normalized path, or WP_Error (400 invalid, 403 outside).
 	 */
 	public function resolve( string $wpPath ): string|WP_Error
 	{
-		if ( $this->hasControlChars( $wpPath ) ) {
-			return new WP_Error(
-				code: 'invalid_path',
-				message: 'Path contains NUL or control characters.',
-				data: ['status' => 400]
-			);
-		}
-
-		/** @var string[] $segments */
-		$segments = [];
-
-		foreach ( explode( '/', wp_normalize_path( $wpPath ) ) as $segment ) {
-			if ( $segment === '' || $segment === '.' ) {
-				continue;
-			}
-
-			if ( $segment === '..' ) {
-				if ( $segments === [] ) {
-					return new WP_Error(
-						code: 'unsafe_path',
-						message: 'Path is not within the allowed directory.',
-						data: ['status' => 403]
-					);
-				}
-
-				array_pop( $segments );
-				continue;
-			}
-
-			if ( $this->isEncodedTraversal( $segment ) ) {
-				return new WP_Error(
-					code: 'invalid_path',
-					message: 'Path contains an encoded separator or traversal sequence.',
-					data: ['status' => 400]
-				);
-			}
-
-			$segments[] = $segment;
-		}
-
-		$path = $segments === []
-			? $this->basePath
-			: $this->basePath . '/' . implode( '/', $segments );
-
-		if ( ! $this->realPathAllowed( $path ) ) {
-			return new WP_Error(
-				code: 'unsafe_path',
-				message: 'Path is not within the allowed directory.',
-				data: ['status' => 403]
-			);
-		}
-
-		return $path;
+		return $this->sandbox->resolve( $wpPath );
 	}
 
 	/**
-	 * Convert absolute file system path to semi-absolute path relative to WP installation dir.
-	 *
-	 * Only a leading root prefix (the root as given, or its canonical form) is stripped, on a
-	 * directory boundary. The result always starts with a slash and never ends with one
-	 * (the root itself is `/`). A path outside the root gives null, so it can never leak
-	 * into a response.
-	 *
-	 * @param string $fsPath The absolute file system path.
-	 * @return string|null WP-relative path, or null if `$fsPath` is outside the root.
+	 * WP-relative form of an absolute path, or null if it's outside the root.
+	 * See `PathSandbox::fsPathToWpPath()`.
 	 */
 	public function fsPathToWpPath( string $fsPath ): ?string
 	{
-		$fsPath = untrailingslashit( wp_normalize_path( $fsPath ) );
-
-		foreach ( array_unique( [ $this->basePath, $this->realBasePath ] ) as $root ) {
-			if ( $this->isInside( $fsPath, $root ) ) {
-				$relative = substr( $fsPath, strlen( $root ) );
-
-				return $relative === '' ? '/' : $relative;
-			}
-		}
-
-		return null;
-	}
-
-	/**
-	 * Remove absolute root paths from a message that comes from WordPress or PHP before it's
-	 * sent to the client (e.g. `/var/www/html/wp-content/x` → `/wp-content/x`).
-	 */
-	private function scrubPaths( string $message ): string
-	{
-		$roots = array_unique( [ $this->basePath, $this->realBasePath ] );
-
-		foreach ( $roots as $root ) {
-			$message = str_ireplace( [ $root, str_replace( '/', '\\', $root ) ], '', $message );
-		}
-
-		return $message;
-	}
-
-	/**
-	 * Convert an absolute path inside the sandbox to a URL.
-	 *
-	 * @param string $path Absolute file system path.
-	 *
-	 * @return string|null Corresponding URL, or null if not inside WordPress.
-	 */
-	private function pathToUrl( string $path ): ?string
-	{
-		$wp_path = $this->fsPathToWpPath( $path );
-
-		if ( $wp_path === null ) {
-			return null;
-		}
-
-		$url = site_url( $wp_path );
-
-		// Remove trailing slash if it's not root.
-		return untrailingslashit( $url );
-	}
-
-	/**
-	 * Whether the canonical location of `$path` is inside the canonical root (see `resolve()`).
-	 *
-	 * @param string $path Absolute, lexically resolved path that starts with `$this->basePath`.
-	 */
-	private function realPathAllowed( string $path ): bool
-	{
-		$real_probe = $this->realAncestor( $path );
-
-		if ( $real_probe !== false && $this->isInside( $real_probe, $this->realBasePath ) ) {
-			return true;
-		}
-
-		/**
-		 * Filters whether a path may resolve (through a symlink) to a location outside the root.
-		 *
-		 * Off by default. Enable it on hosts where e.g. `wp-content/uploads` is a symlink to
-		 * another mount. `..` traversal is rejected regardless of this filter.
-		 *
-		 * @param bool   $allow Whether to allow the escape. Default false.
-		 * @param string $path  The lexically resolved absolute path.
-		 */
-		return (bool) apply_filters( 'file_explorer_allow_symlink_escape', false, $path );
-	}
-
-	/**
-	 * `realpath()` of the longest existing ancestor of `$path` (the path itself if it exists,
-	 * including a dangling symlink, which makes `realpath()` fail).
-	 *
-	 * @param string $path Absolute, lexically resolved path that starts with `$this->basePath`.
-	 *
-	 * @return string|false Normalized canonical path without trailing slash, or false.
-	 */
-	private function realAncestor( string $path ): string|false
-	{
-		$probe = $path;
-
-		while ( $probe !== $this->basePath && ! file_exists( $probe ) && ! is_link( $probe ) ) {
-			$parent = wp_normalize_path( dirname( $probe ) );
-
-			if ( $parent === $probe ) {
-				break;
-			}
-
-			$probe = $parent;
-		}
-
-		$real_probe = realpath( $probe );
-
-		return $real_probe === false ? false : rtrim( wp_normalize_path( $real_probe ), '/' );
-	}
-
-	/**
-	 * Whether `$path` is `$root` or inside it (directory-boundary aware, case-insensitive on Windows).
-	 *
-	 * Both arguments must be normalized and have no trailing slash.
-	 */
-	private function isInside( string $path, string $root ): bool
-	{
-		if ( PHP_OS_FAMILY === 'Windows' ) {
-			$path = strtolower( $path );
-			$root = strtolower( $root );
-		}
-
-		return $path === $root || str_starts_with( $path, $root . '/' );
-	}
-
-	private function hasControlChars( string $value ): bool
-	{
-		return preg_match( '/[\x00-\x1F\x7F]/', $value ) === 1;
-	}
-
-	/**
-	 * Whether a path segment URL-decodes (one or more times) into a separator, `.`, `..`
-	 * or a control character.
-	 */
-	private function isEncodedTraversal( string $segment ): bool
-	{
-		for ( $i = 0; $i < 5; $i++ ) {
-			$decoded = rawurldecode( $segment );
-
-			if ( $decoded === $segment ) {
-				return false;
-			}
-
-			if (
-				$decoded === '.'
-				|| $decoded === '..'
-				|| strpbrk( $decoded, '/\\' ) !== false
-				|| $this->hasControlChars( $decoded )
-			) {
-				return true;
-			}
-
-			$segment = $decoded;
-		}
-
-		// Still changing after several rounds of decoding: refuse rather than guess.
-		return true;
+		return $this->sandbox->fsPathToWpPath( $fsPath );
 	}
 }

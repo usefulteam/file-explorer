@@ -118,6 +118,8 @@ The check lives in one place (`Modules\Fs\Services\Capabilities`) and runs twice
 1. Every route's `permission_callback` uses it, so users without the capability get WordPress's standard `rest_forbidden` response (401 when logged out, 403 otherwise) before any handler runs.
 2. `FileSystemService` runs it again as defence in depth.
 
+Replacing an existing item (`overwrite=true` on copy, move or extract) destroys the old one, so it needs the `delete` capability as well as `write`.
+
 Operations are grouped as `list`, `read`, `write` (rename, copy, move, upload, archive, extract), `delete` and `chmod`. The [`file_explorer_capability`](#-filters) filter receives that group.
 
 </details>
@@ -216,25 +218,31 @@ Even an administrator can't use the plugin to run code on the server or break th
 These can be listed, but never written, overwritten, deleted, renamed, moved or chmodded:
 
 - `wp-config.php` in the WordPress root and one level above it
-- `.htaccess`, `.user.ini` and `php.ini`, anywhere
+- `.htaccess`, `.user.ini`, `php.ini` and `web.config`, anywhere
 - `wp-admin/`, `wp-includes/` and the root core files (`index.php`, `wp-*.php`)
 - this plugin's own directory
 - the WordPress root itself
 
 Deleting, renaming or moving a directory that **contains** a protected path is refused too, and so is chmodding it recursively. For example, `/wp-content/plugins` holds this plugin.
 
-`wp-config.php`, and any directory containing it (i.e. the root), also can't be **copied** or **archived**, so its secrets can't end up somewhere readable like `wp-content/uploads`.
+A symlink to a protected directory doesn't help: new items inside it are refused too.
+
+**Files that usually hold secrets** can't be **copied, moved, renamed or archived**, so they can't end up somewhere readable like `wp-content/uploads`. That covers `wp-config.php` and `.env` in any directory, including variants such as `wp-config.php.bak` and `.env.local`, but not templates like `.env.example`. Copying or archiving a directory that contains one is refused as a whole, and so is copying or archiving the root. Outside the root's own `wp-config.php`, these files can still be deleted.
 
 ### Blocked file types (403)
 
 Upload, rename, copy (including every file inside a copied directory), move, archive (the zip's own name) and extract can't create files with these extensions:
 
-> `php` `php3` `php4` `php5` `php7` `php8` `phtml` `phar` `pht` `phps` `cgi` `pl` `py` `asp` `aspx` `jsp` `sh` `htaccess` `user.ini`
+> `php` `php3` `php4` `php5` `php6` `php7` `php8` `phtml` `phtm` `phar` `pht` `phps` `cgi` `fcgi` `pl` `py` `rb` `sh` `shtml` `shtm` `stm` `asp` `aspx` `asa` `asax` `ascx` `ashx` `asmx` `cdx` `cer` `cshtml` `vbhtml` `jsp` `jspx` `cfm` `cfc` `htaccess` `user.ini`
 
 - **Every dot-segment counts**, not only the last one. `shell.php.jpg` is refused because some Apache setups run it as PHP. `php.txt` is fine, because the first segment is the name, not an extension.
 - **Archives are all-or-nothing.** If any entry has a blocked type or would land on a protected path, the whole extraction is refused and nothing is written. The message names the offending entries.
 - **Uploads are checked twice:** the name before `wp_handle_upload()` runs, and the final file afterwards (WordPress or a filter may rename it). A refused file is removed.
 - **Windows tricks are caught.** Names are compared case-insensitively, a trailing dot or space is ignored, and so is any `:stream` suffix. `WP-CONFIG.PHP`, `wp-config.php.` and `x.php::$DATA` are all refused.
+
+### Size of recursive operations (413)
+
+A recursive copy, delete or chmod, or replacing a directory, handles at most **50,000 items** per request. Above that, nothing is changed and you get a 413: process the subdirectories separately, or raise `file_explorer_max_tree_items`. Archives have [their own limits](#limits).
 
 ---
 
@@ -563,6 +571,7 @@ The whole archive is **checked before anything is written**:
 - 🚫 No entry may have a blocked type or land on a protected path (403).
 - 💣 **Limits (413):** at most 10,000 entries and 512 MiB uncompressed, plus a compression ratio of at most 100:1 for archives over 1 MiB uncompressed (zip-bomb protection). Change them with `file_explorer_extract_limits`.
 - ⚔️ Without `overwrite`, an entry landing on an existing file is a conflict (409, naming the conflicting top-level items). A file and a directory never replace each other, even with `overwrite`.
+- 🧾 An archive with unreadable or impossible entry data (e.g. a negative size) gets a 422.
 - 💾 Not enough free disk space for the uncompressed size gets a 507.
 
 Then:
@@ -570,7 +579,7 @@ Then:
 - The destination directory, and any missing parents, is created.
 - Writing through a symlink inside the destination that points elsewhere is refused (403).
 - A missing zip gets a 404, and an unreadable or corrupt one gets a 422.
-- If some entries can't be written, you get a 500 naming them. Entries written before the failure are kept.
+- If some entries can't be written, you get a 500 naming them. Entries written before the failure are kept. With `overwrite`, an existing file is only replaced once its new version was written completely, so a corrupt archive never destroys it.
 - **Returns** `data.dir` (the destination) and `data.items` (the top-level extracted items).
 
 ```bash
@@ -678,6 +687,7 @@ Returning `true` from `file_explorer_god_mode` lets anyone with the plugin's cap
 | `file_explorer_max_list_depth`   | `int`   | `3` (maximum listing depth; `0` disables nesting)                                                |
 | `file_explorer_max_list_entries` | `int`   | `5000` (maximum entries per listing, all levels combined)                                        |
 | `file_explorer_upload_max_files` | `int`   | `50` (maximum files per batch upload)                                                            |
+| `file_explorer_max_tree_items`   | `int`   | `50000` (maximum items per recursive copy, delete, chmod or overwrite)                           |
 | `file_explorer_archive_limits`   | `array` | `max_entries` 10000, `max_total_bytes` 512 MiB                                                   |
 | `file_explorer_extract_limits`   | `array` | `max_entries` 10000, `max_total_bytes` 512 MiB, `max_ratio` 100, `ratio_threshold_bytes` 1 MiB   |
 
@@ -705,3 +715,7 @@ The unit tests use PHPUnit and [Brain Monkey](https://giuseppe-mazzapica.gitbook
 ### Static analysis
 
 [PHPStan](https://phpstan.org/) runs at level 6 with [`szepeviktor/phpstan-wordpress`](https://github.com/szepeviktor/phpstan-wordpress) (config in `phpstan.neon.dist`). The codebase passes with **no baseline**. Let's keep it that way. ✨
+
+### Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the tests and PHPStan on Linux and Windows for every push to `main` and every pull request. The symlink tests are skipped on Windows without admin rights, so the Linux run is the one that covers them.

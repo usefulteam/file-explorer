@@ -123,7 +123,7 @@ final class Capabilities
 		if ( ! self::can( $operation ) ) {
 			return new WP_Error(
 				code: 'capability_not_allowed',
-				message: 'You are not allowed to perform this file operation.',
+				message: __( 'You are not allowed to perform this file operation.', 'file-explorer' ),
 				data: ['status' => 403]
 			);
 		}
@@ -162,7 +162,7 @@ final class Capabilities
 		if ( self::isWrite( $operation ) && self::fileModsDisallowed() ) {
 			return new WP_Error(
 				code: 'file_mods_disallowed',
-				message: 'File modifications are disallowed on this site (DISALLOW_FILE_MODS).',
+				message: __( 'File modifications are disallowed on this site (DISALLOW_FILE_MODS).', 'file-explorer' ),
 				data: ['status' => 403]
 			);
 		}

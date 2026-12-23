@@ -24,7 +24,7 @@ use WP_REST_Response;
  *
  * All paths submitted by clients are WordPress-relative paths (e.g. `/wp-content/uploads`),
  * passed to FileSystemService unchanged. The service resolves them with
- * `FileSystemService::resolve()`, which is the only sandbox check: it rejects traversal above
+ * `PathSandbox::resolve()`, which is the only sandbox check: it rejects traversal above
  * the WordPress root (`ABSPATH`), control characters and symlink escapes.
  *
  * This controller only type-checks request params; it never rewrites paths.
@@ -169,7 +169,7 @@ final class FileSystemController extends BaseController
 				success: ! ( $result instanceof WP_Error ),
 				message: $result instanceof WP_Error
 					? $result->get_error_message()
-					: 'Directory content retrieved successfully.',
+					: __( 'Directory content retrieved successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error
 					? null
 					: array_map(
@@ -206,7 +206,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'File or directory renamed successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File or directory renamed successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,
@@ -236,7 +236,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new BaseResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'File or directory deleted successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File or directory deleted successfully.', 'file-explorer' ),
 			),
 			$status,
 		);
@@ -271,7 +271,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'File or directory copied successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File or directory copied successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,
@@ -307,7 +307,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'File or directory moved successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File or directory moved successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,
@@ -344,7 +344,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'File uploaded successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File uploaded successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error
 					? null
 					// Prevent exposing full path of the uploaded file.
@@ -411,13 +411,13 @@ final class FileSystemController extends BaseController
 
 		if ( $errors === [] ) {
 			$status  = 200;
-			$message = 'All files uploaded successfully.';
+			$message = __( 'All files uploaded successfully.', 'file-explorer' );
 		} elseif ( count( $errors ) < count( $items ) ) {
 			$status  = 207; // Multi-Status: some uploaded, some failed.
-			$message = 'Some files were uploaded successfully.';
+			$message = __( 'Some files were uploaded successfully.', 'file-explorer' );
 		} else {
 			$status  = $this->batchErrorStatus( $errors );
-			$message = 'No files were uploaded.';
+			$message = __( 'No files were uploaded.', 'file-explorer' );
 		}
 
 		return new WP_REST_Response(
@@ -485,7 +485,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'Files archived successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'Files archived successfully.', 'file-explorer' ),
 				// Prevent exposing full path of the archive.
 				data: $result instanceof WP_Error ? null : $fs->resultItemData( $result ),
 			),
@@ -517,7 +517,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new ExtractResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'Archive extracted successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'Archive extracted successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,
@@ -556,7 +556,7 @@ final class FileSystemController extends BaseController
 		return new WP_REST_Response(
 			new FsItemResponse(
 				success: ! ( $result instanceof WP_Error ),
-				message: $result instanceof WP_Error ? $result->get_error_message() : 'Permissions updated successfully.',
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'Permissions updated successfully.', 'file-explorer' ),
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,

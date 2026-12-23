@@ -163,9 +163,7 @@ final class ChmodTest extends TestCase
 	{
 		$this->makeTree( [ 'outside-target' => [ 'secret.txt' => 's' ] ], FE_TESTS_RUN_DIR );
 
-		if ( ! @symlink( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/d/link' ) ) {
-			$this->markTestSkipped( 'Cannot create symlinks here.' );
-		}
+		$this->linkDirOrSkip( FE_TESTS_RUN_DIR . '/outside-target', ABSPATH . 'wp-content/d/link' );
 
 		$fs     = $this->recordingFs( passThrough: false );
 		$result = ( new FileSystemService( $fs ) )->chmod( '/wp-content/d', recursive: true, fileMode: '0640', dirMode: '0750' );

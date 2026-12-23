@@ -13,6 +13,9 @@ use WP_Filesystem_Direct;
  */
 abstract class TestCase extends PhpUnitTestCase
 {
+	/** @var string[] Links created with `linkDirOrSkip()`. */
+	private array $dirLinks = [];
+
 	protected function setUp(): void
 	{
 		parent::setUp();
@@ -23,6 +26,13 @@ abstract class TestCase extends PhpUnitTestCase
 
 	protected function tearDown(): void
 	{
+		// First, because emptying ABSPATH would follow them.
+		foreach ( $this->dirLinks as $link ) {
+			if ( ! @unlink( $link ) ) {
+				@rmdir( $link );
+			}
+		}
+
 		$this->emptyAbspath();
 
 		Monkey\tearDown();
@@ -70,6 +80,33 @@ abstract class TestCase extends PhpUnitTestCase
 		foreach ( [ $root, str_replace( '/', '\\\\', $root ), str_replace( '/', '\\', $root ) ] as $needle ) {
 			$this->assertStringNotContainsStringIgnoringCase( $needle, $json, 'Response leaks the absolute root path.' );
 		}
+	}
+
+	/**
+	 * Link to a directory: a symlink, or a junction on Windows without admin rights (which must be
+	 * treated the same way). Removed after the test.
+	 */
+	protected function linkDirOrSkip( string $target, string $link ): void
+	{
+		if ( PHP_OS_FAMILY === 'Windows' ) {
+			$target = str_replace( '/', '\\', $target );
+			$link   = str_replace( '/', '\\', $link );
+		}
+
+		$created = @symlink( $target, $link );
+
+		if ( ! $created && PHP_OS_FAMILY === 'Windows' ) {
+			exec( 'mklink /J ' . escapeshellarg( $link ) . ' ' . escapeshellarg( $target ) . ' 2>NUL', $output, $code );
+			$created = $code === 0;
+		}
+
+		if ( ! $created ) {
+			$this->markTestSkipped( 'Cannot create links here.' );
+		}
+
+		$this->dirLinks[] = $link;
+
+		clearstatcache( true );
 	}
 
 	private function emptyAbspath(): void

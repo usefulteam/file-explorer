@@ -106,6 +106,15 @@ if ( ! function_exists( 'wp_basename' ) ) {
 	}
 }
 
+if ( ! function_exists( '__' ) ) {
+	/**
+	 * Simplified WP core `__()`: no translations are loaded, so it returns the text as is.
+	 */
+	function __( $text, $domain = 'default' ) {
+		return $text;
+	}
+}
+
 if ( ! function_exists( 'rest_sanitize_boolean' ) ) {
 	/**
 	 * Copy of WP core `rest_sanitize_boolean()`.
