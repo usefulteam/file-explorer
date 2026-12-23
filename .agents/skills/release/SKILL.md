@@ -66,24 +66,17 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
    tag hasn't been pushed yet), then push again.
 
 8. **Build the zip** (always, it's attached to the GitHub release). The plugin won't load without `vendor/`, so a
-   plain `git archive` isn't installable. Build from the tag in the scratchpad (or a temp dir), never in the repo:
+   plain `git archive` isn't installable. Build it from the tag:
    ```powershell
-   $out   = '<scratchpad or temp dir>'
-   $stage = Join-Path $out 'stage'
-   New-Item -ItemType Directory -Force $stage | Out-Null
-   git archive --format=zip --prefix=file-explorer/ -o (Join-Path $out 'src.zip') vX.Y.Z
-   Expand-Archive (Join-Path $out 'src.zip') $stage
-   composer install --no-dev --optimize-autoloader --no-interaction --working-dir (Join-Path $stage 'file-explorer')
-   Compress-Archive (Join-Path $stage 'file-explorer') (Join-Path $out 'file-explorer-X.Y.Z.zip')
+   composer build -- vX.Y.Z
    ```
-   - `.gitattributes` `export-ignore` already leaves out `.agents/`, `tests/` and dev config.
-   - Check the zip: it must contain `file-explorer/file-explorer.php` and `file-explorer/vendor/autoload.php`,
-     and must **not** contain `vendor/phpunit`, `vendor/phpstan` or `tests/`.
+   This writes `dist/file-explorer-X.Y.Z.zip` (not committed) with production dependencies only. The script
+   (`bin/build.php`) checks the contents and versions itself and fails if something is wrong. Stop and report if it does.
 9. **GitHub release**: `gh` is installed and authenticated. Write the notes to a file in the scratchpad
    (a short summary, then `### Added` / `### Changed` / `### Fixed` bullets for the commits since the previous
    tag, `git log <prevTag>..vX.Y.Z --oneline`; no AI mention), then:
    ```powershell
-   gh release create vX.Y.Z (Join-Path $out 'file-explorer-X.Y.Z.zip') --title 'vX.Y.Z' --notes-file <notes.md> --verify-tag
+   gh release create vX.Y.Z dist/file-explorer-X.Y.Z.zip --title 'vX.Y.Z' --notes-file <notes.md> --verify-tag
    ```
    Add `--prerelease` only if the user asks. If the release already exists, don't recreate it. Ask first.
 
@@ -95,4 +88,4 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
 - Don't skip hooks (`--no-verify`) or amend commits that were already pushed.
 - Don't re-push or move a tag that already exists on origin. Bump to the next version instead.
 - Don't release with failing tests or PHPStan errors, and don't add a baseline to get there.
-- Don't commit `vendor/` to make a release installable. Build the zip instead.
+- Don't commit `vendor/` or `dist/` to make a release installable. Build the zip instead.

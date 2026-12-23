@@ -699,9 +699,16 @@ Returning `true` from `file_explorer_god_mode` lets anyone with the plugin's cap
 composer install     # PHP ≥ 8.4; versions pinned in composer.lock
 composer test        # PHPUnit + Brain Monkey
 composer analyse     # PHPStan level 6
+composer build       # Installable zip in dist/
 ```
 
-`vendor/` isn't committed. Release builds must use `composer install --no-dev` so the dev tooling isn't shipped, and `git archive` leaves out tests and dev config (see `.gitattributes`).
+`vendor/` isn't committed, so a plain copy of the repo isn't installable.
+
+### Build the plugin zip
+
+`composer build` packages the latest commit as `dist/file-explorer-<version>.zip`, ready for **Plugins → Add New → Upload Plugin**. Use `composer build -- v1.2.3` to package a tag or another commit. Uncommitted changes are never included.
+
+The zip has production dependencies only, with an optimized autoloader. Tests, dev config and other files marked `export-ignore` in `.gitattributes` are left out, and the build fails if a development file still gets in. Your own `vendor/` isn't touched.
 
 ### Tests
 

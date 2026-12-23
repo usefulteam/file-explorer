@@ -2,6 +2,9 @@
 # Release builds run `composer install --no-dev` separately.
 /vendor/
 
+# Plugin zips from `composer build`
+/dist/
+
 # PHPUnit
 /.phpunit.cache/
 /.phpunit.result.cache

@@ -36,6 +36,8 @@
   - Add package: `composer require <package>`
   - Add dev package: `composer require --dev <package>`
   - Update: `composer update` (only when asked; versions are pinned in `composer.lock`)
+  - Build the installable zip: `composer build` (packages the last commit into `dist/`; see `bin/build.php`)
+- New development-only files in the repo root must be marked `export-ignore` in `.gitattributes`, so they don't ship.
 - **Never edit `vendor/` by hand.**
 - On Windows, Composer's `.bat` wrapper eats `^` in PowerShell. Write constraints as `~X.Y` on the command line, or edit `composer.json` directly.
 - Runtime dependencies are a last resort: anything in `require` ships to every site that installs the plugin. Prefer WordPress core APIs and the PHP standard library.
@@ -200,6 +202,7 @@ file-explorer/
 ├── api/
 │   ├── ApiRoutes.php         # REST route registration + arg schemas
 │   └── Controllers/          # Request → service calls, response envelopes
+├── bin/build.php             # `composer build`: installable plugin zip
 ├── modules/
 │   ├── Base/Response/        # Shared response envelope
 │   ├── Fs/
