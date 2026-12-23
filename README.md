@@ -715,7 +715,3 @@ The unit tests use PHPUnit and [Brain Monkey](https://giuseppe-mazzapica.gitbook
 ### Static analysis
 
 [PHPStan](https://phpstan.org/) runs at level 6 with [`szepeviktor/phpstan-wordpress`](https://github.com/szepeviktor/phpstan-wordpress) (config in `phpstan.neon.dist`). The codebase passes with **no baseline**. Let's keep it that way. ✨
-
-### Continuous integration
-
-GitHub Actions (`.github/workflows/ci.yml`) runs the tests and PHPStan on Linux and Windows for every push to `main` and every pull request. The symlink tests are skipped on Windows without admin rights, so the Linux run is the one that covers them.

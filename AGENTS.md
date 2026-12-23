@@ -194,7 +194,6 @@ composer analyse   # PHPStan level 6, no baseline
 
 ```
 file-explorer/
-├── .github/workflows/        # CI: tests + PHPStan on Linux and Windows
 ├── .agents/
 │   ├── skills/               # Task-specific agent skills & workflows
 │   └── tasks/                # Multi-session task plans (e.g. codebase-hardening)
