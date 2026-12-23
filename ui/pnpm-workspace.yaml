@@ -1,0 +1,6 @@
+# Agent skills bundled with these packages aren't used here.
+permissions:
+  "@solidjs/web":
+    skills: false
+  solid-js:
+    skills: false

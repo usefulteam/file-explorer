@@ -6,5 +6,14 @@ namespace Usefulteam\FileExplorer\Modules\Spa;
 
 final readonly class SpaSetup
 {
-	// TODO: admin SPA
+	public function __construct()
+	{
+		// The files belong to the whole network, so on multisite the page is in the network admin.
+		add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', [ $this, 'registerPage' ] );
+	}
+
+	public function registerPage(): void
+	{
+		( new AdminPage() )->register();
+	}
 }

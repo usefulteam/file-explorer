@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 use Usefulteam\FileExplorer\Config;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ArchiveResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\DirListResultData;
+use Usefulteam\FileExplorer\Modules\Fs\Dto\DownloadData;
+use Usefulteam\FileExplorer\Modules\Fs\Dto\FileContentData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ExtractResultData;
@@ -1358,6 +1360,71 @@ final class FileSystemService
 	public function extractArchive( string $zipPath, string $destination, bool $overwrite = false ): ExtractResultData|WP_Error
 	{
 		return ( new ArchiveExtractor( $this->wpfs, $this->sandbox, $this->policy ) )->extract( $zipPath, $destination, $overwrite );
+	}
+
+	/**
+	 * Read a whole text file. See `FileReader::readText()` for the rules.
+	 *
+	 * @param string $path WP-relative path of the file.
+	 */
+	public function readText( string $path ): FileContentData|WP_Error
+	{
+		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy ) )->readText( $path );
+	}
+
+	/**
+	 * Check that a file may be downloaded. See `FileReader::download()` for the rules.
+	 *
+	 * @param string $path WP-relative path of the file.
+	 */
+	public function download( string $path ): DownloadData|WP_Error
+	{
+		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy ) )->download( $path );
+	}
+
+	/**
+	 * Create a directory. See `FileWriter::createDirectory()` for the rules.
+	 *
+	 * @param string $path WP-relative path of the new directory.
+	 */
+	public function createDirectory( string $path ): FsItemData|WP_Error
+	{
+		return $this->describeWritten( $this->fileWriter()->createDirectory( $path ) );
+	}
+
+	/**
+	 * Create a text file. See `FileWriter::createText()` for the rules.
+	 *
+	 * @param string $path    WP-relative path of the new file.
+	 * @param string $content Contents, possibly empty.
+	 */
+	public function createText( string $path, string $content = '' ): FsItemData|WP_Error
+	{
+		return $this->describeWritten( $this->fileWriter()->createText( $path, $content ) );
+	}
+
+	/**
+	 * Replace the contents of a text file. See `FileWriter::saveText()` for the rules.
+	 *
+	 * @param string $path    WP-relative path of the file.
+	 * @param string $content New contents, possibly empty.
+	 */
+	public function saveText( string $path, string $content ): FsItemData|WP_Error
+	{
+		return $this->describeWritten( $this->fileWriter()->saveText( $path, $content ) );
+	}
+
+	private function fileWriter(): FileWriter
+	{
+		return new FileWriter( $this->wpfs, $this->sandbox, $this->policy );
+	}
+
+	/**
+	 * @param string|WP_Error $written Absolute path of an item that was just written, or why it wasn't.
+	 */
+	private function describeWritten( string|WP_Error $written ): FsItemData|WP_Error
+	{
+		return $written instanceof WP_Error ? $written : $this->buildItemData( $written );
 	}
 
 	/**

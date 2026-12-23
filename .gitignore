@@ -5,6 +5,10 @@
 # Plugin zips from `composer build`
 /dist/
 
+# Admin UI: built from ui/ with `pnpm build`
+/build/
+/ui/node_modules/
+
 # PHPUnit
 /.phpunit.cache/
 /.phpunit.result.cache

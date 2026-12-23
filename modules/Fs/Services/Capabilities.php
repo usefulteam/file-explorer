@@ -28,7 +28,7 @@ final class Capabilities
 	/** Read file contents. */
 	public const string READ = 'read';
 
-	/** Create or change files: rename, copy, move, upload, archive, extract. */
+	/** Create or change files: create, save, rename, copy, move, upload, archive, extract. */
 	public const string WRITE = 'write';
 
 	/** Delete files or directories. */

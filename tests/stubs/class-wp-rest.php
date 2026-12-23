@@ -3,7 +3,8 @@
  * Simplified stand-ins for WP core `WP_REST_Request` and `WP_REST_Response`.
  *
  * Only what the controllers use: params (no query/body/URL precedence, no schema validation
- * or sanitization; set params already sanitized), file params, and the response data/status.
+ * or sanitization; set params already sanitized), file params, method, headers, and the response
+ * data/status/headers.
  *
  * No `strict_types` on purpose: WordPress core runs in coercive mode.
  */
@@ -16,13 +17,32 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		/** @var array<string, mixed> */
 		protected $files = array();
 
+		/** @var string */
+		protected $method = '';
+
+		/** @var array<string, string> */
+		protected $headers = array();
+
 		/**
-		 * @param string               $method HTTP method (unused).
+		 * @param string               $method HTTP method.
 		 * @param string               $route  Route (unused).
 		 * @param array<string, mixed> $params Simplified: initial params (not a WP core argument).
 		 */
 		public function __construct( $method = '', $route = '', $params = array() ) {
+			$this->method = strtoupper( $method );
 			$this->params = $params;
+		}
+
+		public function get_method() {
+			return $this->method;
+		}
+
+		public function get_header( $key ) {
+			return $this->headers[ str_replace( '-', '_', strtolower( $key ) ) ] ?? null;
+		}
+
+		public function set_header( $key, $value ) {
+			$this->headers[ str_replace( '-', '_', strtolower( $key ) ) ] = $value;
 		}
 
 		public function get_param( $key ) {
@@ -64,13 +84,21 @@ if ( ! class_exists( 'WP_REST_Response' ) ) {
 		/** @var int */
 		public $status;
 
+		/** @var array<string, string> */
+		public $headers;
+
 		public function __construct( $data = null, $status = 200, $headers = array() ) {
 			$this->data   = $data;
 			$this->status = $status;
+			$this->headers = $headers;
 		}
 
 		public function get_data() {
 			return $this->data;
+		}
+
+		public function get_headers() {
+			return $this->headers;
 		}
 
 		public function get_status() {

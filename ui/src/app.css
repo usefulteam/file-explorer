@@ -1,0 +1,268 @@
+@import "tailwindcss";
+
+/*
+ * Semantic colors resolve to CSS variables at the point of use (`@theme inline`), so swapping the
+ * variables on <html data-theme="…"> (or via prefers-color-scheme) re-themes every utility.
+ */
+@theme inline {
+	--font-sans:
+		"Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue",
+		Arial, sans-serif;
+	--breakpoint-xs: 30rem;
+
+	--color-app: rgb(var(--bg-app-rgb));
+	--color-sidebar: rgb(var(--bg-sidebar-rgb));
+	--color-main: rgb(var(--bg-main-rgb));
+	--color-item-hover: rgb(
+		var(--bg-item-hover-rgb) / var(--bg-item-hover-alpha)
+	);
+	--color-item-selected: rgb(
+		var(--bg-item-selected-rgb) / var(--bg-item-selected-alpha)
+	);
+	--color-item-selected-border: rgb(var(--border-item-selected-rgb));
+	--color-primary: rgb(var(--text-primary-rgb));
+	--color-secondary: rgb(var(--text-secondary-rgb));
+	--color-base-border: rgb(var(--border-color-rgb));
+	--color-toolbar: rgb(var(--toolbar-bg-rgb));
+	--color-address: rgb(var(--address-bg-rgb));
+	--color-accent: rgb(var(--accent-color-rgb));
+	--color-accent-hover: rgb(var(--accent-hover-rgb));
+	--color-accent-text: rgb(var(--accent-text-rgb));
+	--color-mark-bg: rgb(var(--mark-bg-rgb) / var(--mark-bg-alpha));
+	--color-mark-text: rgb(var(--mark-text-rgb));
+	--color-badge-warn-bg: rgb(
+		var(--badge-warn-bg-rgb) / var(--badge-warn-bg-alpha)
+	);
+	--color-badge-warn-text: rgb(var(--badge-warn-text-rgb));
+	--color-card-bg: rgb(var(--card-bg-rgb));
+}
+
+:root {
+	color-scheme: light;
+	--bg-app-rgb: 243 244 246;
+	--bg-sidebar-rgb: 249 250 251;
+	--bg-main-rgb: 255 255 255;
+	--bg-item-hover-rgb: 0 0 0;
+	--bg-item-hover-alpha: 0.05;
+	--bg-item-selected-rgb: 224 238 253;
+	--bg-item-selected-alpha: 1;
+	--border-item-selected-rgb: 0 120 212;
+	--text-primary-rgb: 17 24 39;
+	--text-secondary-rgb: 75 85 99;
+	--border-color-rgb: 229 231 235;
+	--toolbar-bg-rgb: 249 250 251;
+	--address-bg-rgb: 243 244 246;
+	--accent-color-rgb: 0 120 212;
+	--accent-hover-rgb: 0 90 158;
+	--accent-text-rgb: 255 255 255;
+	--mark-bg-rgb: 254 240 138;
+	--mark-bg-alpha: 1;
+	--mark-text-rgb: 133 77 14;
+	--badge-warn-bg-rgb: 254 249 195;
+	--badge-warn-bg-alpha: 1;
+	--badge-warn-text-rgb: 161 98 7;
+	--card-bg-rgb: 255 255 255;
+	--scrollbar-thumb: #94a3b8;
+	--scrollbar-thumb-hover: #64748b;
+	/* Syntax highlighting in the code editor */
+	--code-keyword: #cf222e;
+	--code-string: #0a3069;
+	--code-comment: #6e7781;
+	--code-number: #0550ae;
+	--code-function: #8250df;
+	--code-type: #953800;
+	--code-tag: #116329;
+	--code-attribute: #0550ae;
+	--code-property: #0550ae;
+	--code-heading: #0550ae;
+	--code-link: #0a3069;
+	--code-invalid: #82071e;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		color-scheme: dark;
+		--bg-app-rgb: 2 6 23;
+		--bg-sidebar-rgb: 2 6 23;
+		--bg-main-rgb: 15 23 42;
+		--bg-item-hover-rgb: 255 255 255;
+		--bg-item-hover-alpha: 0.08;
+		--bg-item-selected-rgb: 59 130 246;
+		--bg-item-selected-alpha: 0.2;
+		--border-item-selected-rgb: 59 130 246;
+		--text-primary-rgb: 241 245 249;
+		--text-secondary-rgb: 148 163 184;
+		--border-color-rgb: 30 41 59;
+		--toolbar-bg-rgb: 15 23 42;
+		--address-bg-rgb: 30 41 59;
+		--accent-color-rgb: 59 130 246;
+		--accent-hover-rgb: 37 99 235;
+		--accent-text-rgb: 255 255 255;
+		--mark-bg-rgb: 161 98 7;
+		--mark-bg-alpha: 0.5;
+		--mark-text-rgb: 254 240 138;
+		--badge-warn-bg-rgb: 113 63 18;
+		--badge-warn-bg-alpha: 0.5;
+		--badge-warn-text-rgb: 254 240 138;
+		--card-bg-rgb: 15 23 42;
+		--scrollbar-thumb: #334155;
+		--scrollbar-thumb-hover: #475569;
+		--code-keyword: #ff7b72;
+		--code-string: #a5d6ff;
+		--code-comment: #8b949e;
+		--code-number: #79c0ff;
+		--code-function: #d2a8ff;
+		--code-type: #ffa657;
+		--code-tag: #7ee787;
+		--code-attribute: #79c0ff;
+		--code-property: #79c0ff;
+		--code-heading: #79c0ff;
+		--code-link: #a5d6ff;
+		--code-invalid: #ffa198;
+	}
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--bg-app-rgb: 2 6 23;
+	--bg-sidebar-rgb: 2 6 23;
+	--bg-main-rgb: 15 23 42;
+	--bg-item-hover-rgb: 255 255 255;
+	--bg-item-hover-alpha: 0.08;
+	--bg-item-selected-rgb: 59 130 246;
+	--bg-item-selected-alpha: 0.2;
+	--border-item-selected-rgb: 59 130 246;
+	--text-primary-rgb: 241 245 249;
+	--text-secondary-rgb: 148 163 184;
+	--border-color-rgb: 30 41 59;
+	--toolbar-bg-rgb: 15 23 42;
+	--address-bg-rgb: 30 41 59;
+	--accent-color-rgb: 59 130 246;
+	--accent-hover-rgb: 37 99 235;
+	--accent-text-rgb: 255 255 255;
+	--mark-bg-rgb: 161 98 7;
+	--mark-bg-alpha: 0.5;
+	--mark-text-rgb: 254 240 138;
+	--badge-warn-bg-rgb: 113 63 18;
+	--badge-warn-bg-alpha: 0.5;
+	--badge-warn-text-rgb: 254 240 138;
+	--card-bg-rgb: 15 23 42;
+	--scrollbar-thumb: #334155;
+	--scrollbar-thumb-hover: #475569;
+	--code-keyword: #ff7b72;
+	--code-string: #a5d6ff;
+	--code-comment: #8b949e;
+	--code-number: #79c0ff;
+	--code-function: #d2a8ff;
+	--code-type: #ffa657;
+	--code-tag: #7ee787;
+	--code-attribute: #79c0ff;
+	--code-property: #79c0ff;
+	--code-heading: #79c0ff;
+	--code-link: #a5d6ff;
+	--code-invalid: #ffa198;
+}
+
+@layer base {
+	/* Tailwind v4 defaults borders to currentColor; keep the v3-era themed default. */
+	*,
+	::after,
+	::before,
+	::backdrop,
+	::file-selector-button {
+		border-color: var(--color-base-border);
+	}
+
+	button:not(:disabled),
+	[role="button"]:not(:disabled) {
+		cursor: pointer;
+	}
+
+	body {
+		font-family: var(--font-sans);
+		user-select: none;
+		-webkit-user-select: none;
+		overflow: hidden;
+		background-color: var(--color-app);
+		color: var(--color-primary);
+		transition:
+			background-color 0.2s ease,
+			color 0.2s ease;
+		-webkit-tap-highlight-color: transparent;
+	}
+}
+
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+::-webkit-scrollbar-thumb {
+	background: var(--scrollbar-thumb);
+	border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+	background: var(--scrollbar-thumb-hover);
+}
+
+@utility pb-safe {
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@utility pt-safe {
+	padding-top: env(safe-area-inset-top, 0px);
+}
+@utility custom-scrollbar {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+@utility scrollbar-hide {
+	scrollbar-width: none;
+	&::-webkit-scrollbar {
+		display: none;
+	}
+}
+
+/*
+ * Minimal enter-animation utilities (`animate-in fade-in zoom-in-95 slide-in-from-*`).
+ * Duration follows Tailwind's `duration-*` utilities through `--tw-duration`.
+ */
+@keyframes enter {
+	from {
+		opacity: var(--tw-enter-opacity, 1);
+		transform: translate3d(
+				var(--tw-enter-translate-x, 0),
+				var(--tw-enter-translate-y, 0),
+				0
+			)
+			scale(var(--tw-enter-scale, 1));
+	}
+}
+@utility animate-in {
+	animation: enter var(--tw-duration, 150ms) ease-out;
+}
+@utility fade-in {
+	--tw-enter-opacity: 0;
+}
+@utility zoom-in-95 {
+	--tw-enter-scale: 0.95;
+}
+@utility slide-in-from-bottom {
+	--tw-enter-translate-y: 100%;
+}
+@utility slide-in-from-bottom-6 {
+	--tw-enter-translate-y: 1.5rem;
+}
+@utility slide-in-from-right {
+	--tw-enter-translate-x: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}

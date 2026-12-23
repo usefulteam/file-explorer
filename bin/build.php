@@ -7,10 +7,12 @@ declare( strict_types=1 );
  *
  * Packages a commit (default `HEAD`), never uncommitted changes, so a build can be repeated:
  * 1. `git archive` exports it without the `export-ignore` files of `.gitattributes`.
- * 2. Composer installs the production dependencies with an optimized autoloader.
- * 3. The result is checked and written to `dist/file-explorer-<version>.zip`.
+ * 2. pnpm builds the admin UI from `ui/` into `build/`; `ui/` itself isn't shipped.
+ * 3. Composer installs the production dependencies with an optimized autoloader.
+ * 4. The result is checked and written to `dist/file-explorer-<version>.zip`.
  *
- * All work happens in a temp directory; the repository's own `vendor/` isn't touched.
+ * All work happens in a temp directory; the repository's own `vendor/` and `build/` aren't
+ * touched. Needs Composer, Node.js and pnpm.
  */
 
 if ( PHP_SAPI !== 'cli' ) {
@@ -22,11 +24,11 @@ const SLUG = 'file-explorer';
 /** Only needed while building. `composer.json` stays, because `vendor/` is shipped. */
 const BUILD_ONLY = [ 'composer.lock' ];
 
-const REQUIRED = [ 'file-explorer.php', 'App.php', 'api/ApiRoutes.php', 'vendor/autoload.php', 'LICENSE' ];
+const REQUIRED = [ 'file-explorer.php', 'App.php', 'api/ApiRoutes.php', 'vendor/autoload.php', 'build/manifest.json', 'LICENSE' ];
 
 /** Must never reach a site. A trailing slash means a directory. */
 const FORBIDDEN = [
-	'tests/', 'bin/', 'dist/', 'node_modules/', 'AGENTS.md', 'package.json', 'composer.lock',
+	'tests/', 'bin/', 'dist/', 'ui/', 'node_modules/', 'AGENTS.md', 'package.json', 'composer.lock',
 	'vendor/bin/', 'vendor/phpunit/', 'vendor/phpstan/', 'vendor/brain/',
 ];
 
@@ -80,10 +82,48 @@ function remove( string $dir ): void
 	);
 
 	foreach ( $items as $item ) {
-		$item->isDir() && ! $item->isLink() ? rmdir( $item->getPathname() ) : unlink( $item->getPathname() );
+		$path = $item->getPathname();
+
+		if ( $item->isLink() ) {
+			// On Windows, a link to a directory (pnpm makes many) is removed like a directory.
+			( PHP_OS_FAMILY === 'Windows' && @rmdir( $path ) ) || unlink( $path );
+		} else {
+			$item->isDir() ? rmdir( $path ) : unlink( $path );
+		}
 	}
 
 	rmdir( $dir );
+}
+
+/**
+ * Full path of pnpm: on Windows it's a `.cmd` or `.exe` file, which `proc_open()` doesn't look up.
+ */
+function pnpm(): string
+{
+	$names = PHP_OS_FAMILY === 'Windows' ? [ 'pnpm.exe', 'pnpm.cmd' ] : [ 'pnpm' ];
+
+	foreach ( explode( PATH_SEPARATOR, (string) getenv( 'PATH' ) ) as $dir ) {
+		foreach ( $names as $name ) {
+			if ( $dir !== '' && is_file( "$dir/$name" ) ) {
+				return "$dir/$name";
+			}
+		}
+	}
+
+	throw new RuntimeException( 'pnpm is needed to build the admin UI: https://pnpm.io/installation' );
+}
+
+/**
+ * Build the admin UI into `build/` and remove its source.
+ */
+function build_ui( string $plugin ): void
+{
+	$pnpm = pnpm();
+
+	run( [ $pnpm, "--dir=$plugin/ui", 'install', '--frozen-lockfile' ] );
+	run( [ $pnpm, "--dir=$plugin/ui", 'run', 'build' ] );
+
+	remove( "$plugin/ui" );
 }
 
 function build( string $root, string $ref, string $temp ): string
@@ -116,6 +156,8 @@ function build( string $root, string $ref, string $temp ): string
 	}
 
 	$source->close();
+
+	build_ui( $plugin );
 
 	// Authoritative: every class is in the class map, so a missing one never costs a disk lookup.
 	run( [

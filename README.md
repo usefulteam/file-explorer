@@ -1,11 +1,8 @@
 # 🗂️ File Explorer
 
-**Manage your WordPress files over a REST API: no FTP, no SSH, no file-manager UI to babysit.**
+**Manage your WordPress files from wp-admin or over a REST API: no FTP, no SSH.**
 
-List, rename, copy, move, delete, chmod and upload files, and create or extract zip archives, all through `/wp-json/file-explorer/v1/...`. Every path is sandboxed to the WordPress root.
-
-> [!NOTE]
-> The plugin is **API-only** for now. There's no admin UI yet.
+Browse, preview, edit, rename, copy, move, delete, chmod, upload and download files, and create or extract zip archives, in a full-screen [admin UI](#%EF%B8%8F-admin-ui) or through `/wp-json/file-explorer/v1/...`. Every path is sandboxed to the WordPress root.
 
 > [!WARNING]
 > This plugin gives the users allowed to use it (administrators by default, super admins on multisite) **write access to the whole install**, plugins and themes included. If one of those accounts is compromised, the attacker can change your site's files.
@@ -14,7 +11,7 @@ List, rename, copy, move, delete, chmod and upload files, and create or extract 
 
 ---
 
-**Contents:** [Quick start](#-quick-start) · [Endpoints](#-endpoints-at-a-glance) · [The basics](#-the-basics) · [Safety rails](#-safety-rails) · [Endpoint reference](#-endpoint-reference) · [Filters](#-filters) · [Development](#-development)
+**Contents:** [Quick start](#-quick-start) · [Admin UI](#%EF%B8%8F-admin-ui) · [Endpoints](#-endpoints-at-a-glance) · [The basics](#-the-basics) · [Safety rails](#-safety-rails) · [Endpoint reference](#-endpoint-reference) · [Filters](#-filters) · [Development](#-development)
 
 ---
 
@@ -28,10 +25,10 @@ List, rename, copy, move, delete, chmod and upload files, and create or extract 
 
 ### Install
 
-1. Put the plugin in `wp-content/plugins/file-explorer/` by cloning the repo or unzipping a release.
-2. If you cloned it, run `composer install --no-dev` in that directory. `vendor/` isn't committed, and the plugin won't load without it.
+1. Put the plugin in `wp-content/plugins/file-explorer/` by unzipping a release or cloning the repo.
+2. If you cloned it, run `composer install --no-dev` in that directory, then `pnpm install` and `pnpm build` in its `ui/` directory. `vendor/` and `build/` aren't committed: the plugin won't load without the first, and has no admin UI without the second.
 3. Activate **File Manager | File Explorer** under *Plugins*.
-4. Create an [Application Password](#authentication) for the user who'll call the API.
+4. Open **File Explorer** in the admin menu. To call the API from outside, create an [Application Password](#authentication) for that user.
 
 ### Make your first call
 
@@ -44,6 +41,23 @@ Every example below uses the same `-u "USERNAME:APPLICATION_PASSWORD"` auth.
 
 ---
 
+## 🖥️ Admin UI
+
+**File Explorer** in the admin menu (in the *network* admin on multisite) opens a full-screen file manager. It's a client of the REST API below, so the same [permissions](#permissions) and [safety rails](#-safety-rails) apply to everything it does.
+
+- **Views:** grid, list and details, with sorting, a filter for the current folder, a folder tree and light and dark themes. It works on phones too.
+- **Files:** drag and drop to move or upload, multi-select, cut, copy and paste, zip and unzip, and permissions in the details pane.
+- **Preview and edit:** images, audio, video and text. Text files open in a code editor, except files you can't save, such as PHP files.
+- **Keyboard:** arrow keys, `Enter`, `F2`, `Delete`, and `Ctrl`/`Cmd` + `A`, `C`, `X`, `V` (and `S` in the editor).
+
+Good to know:
+
+- **Deleting is permanent.** There's no trash, so the UI always asks first.
+- **Quick Access pins and Recent** are kept in your browser, per site and user.
+- With [`DISALLOW_FILE_MODS`](#read-only-mode-with-disallow_file_mods), only browsing, previews and downloads are offered.
+
+---
+
 ## 🧭 Endpoints at a glance
 
 All routes live under `/wp-json/file-explorer/v1`.
@@ -51,6 +65,11 @@ All routes live under `/wp-json/file-explorer/v1`.
 | What                                      | Method   | Route                    |
 | ----------------------------------------- | -------- | ------------------------ |
 | [List files](#list-files)                 | `GET`    | `/files`                 |
+| [Create directory](#create-directory)     | `POST`   | `/files/mkdir`           |
+| [Read text file](#read-text-file)         | `GET`    | `/files/content`         |
+| [Create text file](#create-text-file)     | `POST`   | `/files/content`         |
+| [Save text file](#save-text-file)         | `PUT`    | `/files/content`         |
+| [Download](#download)                     | `GET`    | `/files/download`        |
 | [Rename](#rename)                         | `PATCH`  | `/files/rename`          |
 | [Delete](#delete)                         | `DELETE` | `/files`                 |
 | [Copy](#copy)                             | `POST`   | `/files/copy`            |
@@ -95,7 +114,7 @@ Boolean parameters (`recursive`, `overwrite`, `include_hidden`, `force`) accept 
 The plugin has no token (Bearer/JWT) auth of its own. Every endpoint requires a logged-in WordPress user, authenticated in one of two ways:
 
 - **Application Passwords** (scripts, external or mobile clients): create one under *Users → Profile → Application Passwords* and send it as HTTP Basic auth (`curl -u "USERNAME:APPLICATION_PASSWORD"`). Only use this over HTTPS.
-- **Cookie + nonce** (same-origin, e.g. a UI inside `wp-admin`): send the logged-in cookies plus an `X-WP-Nonce` header from `wp_create_nonce( 'wp_rest' )`.
+- **Cookie + nonce** (same-origin, like the admin UI): send the logged-in cookies plus an `X-WP-Nonce` header from `wp_create_nonce( 'wp_rest' )`.
 
 The plugin sends no CORS headers of its own. WordPress core's REST CORS behaviour applies.
 
@@ -118,19 +137,19 @@ The check lives in one place (`Modules\Fs\Services\Capabilities`) and runs twice
 1. Every route's `permission_callback` uses it, so users without the capability get WordPress's standard `rest_forbidden` response (401 when logged out, 403 otherwise) before any handler runs.
 2. `FileSystemService` runs it again as defence in depth.
 
-Replacing an existing item (`overwrite=true` on copy, move or extract) destroys the old one, so it needs the `delete` capability as well as `write`.
+Replacing an existing item (`overwrite=true` on copy, move or extract, or saving a text file) destroys the old one, so it needs the `delete` capability as well as `write`.
 
-Operations are grouped as `list`, `read`, `write` (rename, copy, move, upload, archive, extract), `delete` and `chmod`. The [`file_explorer_capability`](#-filters) filter receives that group.
+Operations are grouped as `list`, `read` (read text, download), `write` (create, save, rename, copy, move, upload, archive, extract), `delete` and `chmod`. The [`file_explorer_capability`](#-filters) filter receives that group.
 
 </details>
 
 #### Read-only mode with `DISALLOW_FILE_MODS`
 
-When `DISALLOW_FILE_MODS` is `true` in `wp-config.php`, only listing is allowed. Every write, delete or chmod request gets a 403. The constant is read through `wp_is_file_mod_allowed( 'file_explorer' )`, so core's `file_mod_allowed` filter applies too.
+When `DISALLOW_FILE_MODS` is `true` in `wp-config.php`, only listing, reading and downloading are allowed. Every write, delete or chmod request gets a 403. The constant is read through `wp_is_file_mod_allowed( 'file_explorer' )`, so core's `file_mod_allowed` filter applies too.
 
 ### Responses
 
-Every endpoint answers with the same envelope:
+Every endpoint answers with the same envelope (except a successful [download](#download), which is the file itself):
 
 ```json
 { "success": true, "message": "Human-readable outcome.", "data": null }
@@ -147,7 +166,8 @@ Every endpoint answers with the same envelope:
 | 404    | Not found                                                                                  |
 | 409    | Conflict (e.g. the target exists)                                                          |
 | 413    | A limit was exceeded                                                                       |
-| 422    | Unusable input (e.g. symlinks in a directory to copy, a corrupt zip)                       |
+| 416    | Download range outside the file                                                            |
+| 422    | Unusable input (e.g. symlinks in a directory to copy, a corrupt zip, a binary file as text) |
 | 500    | Filesystem failure                                                                         |
 | 503    | No direct filesystem access                                                                |
 | 507    | Not enough disk space                                                                      |
@@ -215,7 +235,7 @@ Even an administrator can't use the plugin to run code on the server or break th
 
 ### Protected paths (403)
 
-These can be listed, but never written, overwritten, deleted, renamed, moved or chmodded:
+These can be listed and (unless they hold secrets) read, but never written, overwritten, deleted, renamed, moved or chmodded:
 
 - `wp-config.php` in the WordPress root and one level above it
 - `.htaccess`, `.user.ini`, `php.ini` and `web.config`, anywhere
@@ -227,11 +247,11 @@ Deleting, renaming or moving a directory that **contains** a protected path is r
 
 A symlink to a protected directory doesn't help: new items inside it are refused too.
 
-**Files that usually hold secrets** can't be **copied, moved, renamed or archived**, so they can't end up somewhere readable like `wp-content/uploads`. That covers `wp-config.php` and `.env` in any directory, including variants such as `wp-config.php.bak` and `.env.local`, but not templates like `.env.example`. Copying or archiving a directory that contains one is refused as a whole, and so is copying or archiving the root. Outside the root's own `wp-config.php`, these files can still be deleted.
+**Files that usually hold secrets** can't be **read, downloaded, copied, moved, renamed or archived**, nor created or saved, so they can't end up somewhere readable like `wp-content/uploads`. That covers `wp-config.php` and `.env` in any directory, including variants such as `wp-config.php.bak` and `.env.local`, but not templates like `.env.example`. Copying or archiving a directory that contains one is refused as a whole, and so is copying or archiving the root. Outside the root's own `wp-config.php`, these files can still be deleted.
 
 ### Blocked file types (403)
 
-Upload, rename, copy (including every file inside a copied directory), move, archive (the zip's own name) and extract can't create files with these extensions:
+Creating or saving text files, creating directories, upload, rename, copy (including every file inside a copied directory), move, archive (the zip's own name) and extract can't create files with these extensions:
 
 > `php` `php3` `php4` `php5` `php6` `php7` `php8` `phtml` `phtm` `phar` `pht` `phps` `cgi` `fcgi` `pl` `py` `rb` `sh` `shtml` `shtm` `stm` `asp` `aspx` `asa` `asax` `ascx` `ashx` `asmx` `cdx` `cer` `cshtml` `vbhtml` `jsp` `jspx` `cfm` `cfc` `htaccess` `user.ini`
 
@@ -323,6 +343,100 @@ On error, `truncated` is still present:
 ```
 
 </details>
+
+### Create directory
+
+```http
+POST /wp-json/file-explorer/v1/files/mkdir
+```
+
+| Body param | Required | Example                  |
+| ---------- | :------: | ------------------------ |
+| `path`     | ✅       | `/wp-content/new-folder` |
+
+- The parent directory must exist (404, never created), and the path itself must not (409).
+- **Returns** the new directory.
+
+### Read text file
+
+```http
+GET /wp-json/file-explorer/v1/files/content?path=...
+```
+
+| Query param | Required | Example                 |
+| ----------- | :------: | ----------------------- |
+| `path`      | ✅       | `/wp-content/notes.txt` |
+
+- Only UTF-8 text without NUL characters (422 otherwise), up to 2 MiB (413). Change the limit with `file_explorer_max_text_bytes`. [Download](#download) has neither restriction.
+- [Files that usually hold secrets](#protected-paths-403) get a 403.
+- **Returns** `name`, `wppath`, `size`, `lastmodunix`, `content` and `editable`. `editable` tells whether you may [save](#save-text-file) the file: it's `false` for protected paths, blocked types such as PHP, read-only files and users who can't write.
+
+```json
+{
+  "success": true,
+  "message": "File read successfully.",
+  "data": {
+    "name": "notes.txt",
+    "wppath": "/wp-content/notes.txt",
+    "size": 5,
+    "lastmodunix": 1703097600,
+    "content": "Hello",
+    "editable": true
+  }
+}
+```
+
+### Create text file
+
+```http
+POST /wp-json/file-explorer/v1/files/content
+```
+
+| Body param | Required | Example                 | Default |
+| ---------- | :------: | ----------------------- | ------- |
+| `path`     | ✅       | `/wp-content/notes.txt` |         |
+| `content`  |          | `Hello`                 | `""`    |
+
+- The parent directory must exist (404), and the file must not (409).
+- `content` must be UTF-8 text without NUL characters (400), within the limit for [reading](#read-text-file) (413).
+- **Returns** the new file's item.
+
+### Save text file
+
+```http
+PUT /wp-json/file-explorer/v1/files/content
+```
+
+| Body param | Required | Example                 |
+| ---------- | :------: | ----------------------- |
+| `path`     | ✅       | `/wp-content/notes.txt` |
+| `content`  | ✅       | `Hello again`           |
+
+- Replaces the whole contents of an existing file (404 if there is none). `content` has the same rules as when [creating](#create-text-file).
+- The old contents are only replaced once the new ones were written completely, and the permissions are kept.
+- Needs the `delete` capability as well as `write`. A file that isn't writable gets a 500.
+- **Returns** the file's item.
+
+### Download
+
+```http
+GET /wp-json/file-explorer/v1/files/download?path=...
+```
+
+| Query param | Required | Example                      | Default |
+| ----------- | :------: | ---------------------------- | ------- |
+| `path`      | ✅       | `/wp-content/uploads/a.mp4`  |         |
+| `inline`    |          | `true`                       | `false` |
+
+- **Returns** the file itself, streamed, so big files don't need a big `memory_limit`. Errors use the usual envelope.
+- Files are sent as `application/octet-stream` attachments. With `inline=true`, images, audio and video get their real content type and can be shown in a page. Other types, such as HTML, are never shown inline, because they'd run with the visitor's wp-admin session.
+- A single `Range` is supported (206, or 416 if it's outside the file), with `If-Range`.
+- [Files that usually hold secrets](#protected-paths-403) get a 403.
+
+```bash
+curl "https://your-site.com/wp-json/file-explorer/v1/files/download?path=/wp-content/uploads/a.mp4" \
+  -u "USERNAME:APPLICATION_PASSWORD" -o a.mp4
+```
 
 ### Rename
 
@@ -686,6 +800,7 @@ Returning `true` from `file_explorer_god_mode` lets anyone with the plugin's cap
 | -------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | `file_explorer_max_list_depth`   | `int`   | `3` (maximum listing depth; `0` disables nesting)                                                |
 | `file_explorer_max_list_entries` | `int`   | `5000` (maximum entries per listing, all levels combined)                                        |
+| `file_explorer_max_text_bytes`   | `int`   | 2 MiB (maximum size of a text file to read, create or save as text)                              |
 | `file_explorer_upload_max_files` | `int`   | `50` (maximum files per batch upload)                                                            |
 | `file_explorer_max_tree_items`   | `int`   | `50000` (maximum items per recursive copy, delete, chmod or overwrite)                           |
 | `file_explorer_archive_limits`   | `array` | `max_entries` 10000, `max_total_bytes` 512 MiB                                                   |
@@ -702,13 +817,29 @@ composer analyse     # PHPStan level 6
 composer build       # Installable zip in dist/
 ```
 
-`vendor/` isn't committed, so a plain copy of the repo isn't installable.
+`vendor/` and `build/` (the built admin UI) aren't committed, so a plain copy of the repo isn't installable.
+
+### Admin UI
+
+The UI in `ui/` is a [SolidJS](https://www.solidjs.com/) 2 single-page app, built with Vite and Tailwind CSS. It needs [Node.js](https://nodejs.org/) 24+ and [pnpm](https://pnpm.io/). In `ui/`:
+
+```bash
+pnpm install
+pnpm dev             # Rebuild into build/ on every change
+pnpm build           # Production build into build/
+pnpm check           # Type check and formatting
+pnpm format          # Fix the formatting
+```
+
+- `Modules\Spa\AdminPage` prints the page and loads the files named in `build/manifest.json`. There's no dev server: with the repo as the plugin's directory, run `pnpm dev` and reload the page.
+- `src/services/file-service.ts` holds all file operations, and `src/services/api.ts` the requests.
+- Wrap every text in `__()` and add it to `Modules\Spa\UiStrings`, where WordPress translates it. A unit test compares the two.
 
 ### Build the plugin zip
 
 `composer build` packages the latest commit as `dist/file-explorer-<version>.zip`, ready for **Plugins → Add New → Upload Plugin**. Use `composer build -- v1.2.3` to package a tag or another commit. Uncommitted changes are never included.
 
-The zip has production dependencies only, with an optimized autoloader. Tests, dev config and other files marked `export-ignore` in `.gitattributes` are left out, and the build fails if a development file still gets in. Your own `vendor/` isn't touched.
+The build needs Node.js and pnpm as well, because it builds the admin UI from the same commit. The zip has the built UI but not `ui/`, and production dependencies only, with an optimized autoloader. Tests, dev config and other files marked `export-ignore` in `.gitattributes` are left out, and the build fails if a development file still gets in. Your own `vendor/` and `build/` aren't touched.
 
 ### Tests
 

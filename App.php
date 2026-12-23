@@ -5,6 +5,7 @@ declare( strict_types=1 );
 namespace Usefulteam\FileExplorer;
 
 use Usefulteam\FileExplorer\Modules\Fs\FsSetup;
+use Usefulteam\FileExplorer\Modules\Spa\SpaSetup;
 
 final readonly class App
 {
@@ -16,6 +17,6 @@ final readonly class App
 	public function setupModules(): void
 	{
 		new FsSetup();
-		// Modules\Spa\SpaSetup (the admin UI) is still a stub; wire it here once it does something.
+		new SpaSetup();
 	}
 }

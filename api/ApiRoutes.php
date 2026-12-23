@@ -140,6 +140,59 @@ final readonly class ApiRoutes
 			],
 		] );
 
+		// Create a directory
+		register_rest_route( $this->root, '/files/mkdir', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $fs_controller, 'createDirectory' ],
+			'permission_callback' => $this->permission( Capabilities::WRITE ),
+			'args'                => [
+				'path' => $this->pathArg( __( 'Path (relative to WP root dir) of the directory to create. Its parent must exist. E.g: /wp-content/uploads/new-folder', 'file-explorer' ) ),
+			],
+		] );
+
+		register_rest_route( $this->root, '/files/content', [
+			// Read a text file
+			[
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => [ $fs_controller, 'readContent' ],
+				'permission_callback' => $this->permission( Capabilities::READ ),
+				'args'                => [
+					'path' => $this->pathArg( __( 'Path (relative to WP root dir) of the text file to read. Files that usually hold secrets (e.g. wp-config.php) are refused with 403 protected_path.', 'file-explorer' ) ),
+				],
+			],
+			// Create a text file
+			[
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => [ $fs_controller, 'createContent' ],
+				'permission_callback' => $this->permission( Capabilities::WRITE ),
+				'args'                => [
+					'path'    => $this->pathArg( __( 'Path (relative to WP root dir) of the text file to create. It must not exist yet; its parent directory must.', 'file-explorer' ) ),
+					'content' => $this->contentArg( __( 'Contents of the new file. Default empty.', 'file-explorer' ), required: false ),
+				],
+			],
+			// Replace the contents of a text file
+			[
+				'methods'             => 'PUT',
+				'callback'            => [ $fs_controller, 'saveContent' ],
+				'permission_callback' => $this->permission( Capabilities::WRITE ),
+				'args'                => [
+					'path'    => $this->pathArg( __( 'Path (relative to WP root dir) of the existing text file to save.', 'file-explorer' ) ),
+					'content' => $this->contentArg( __( 'The new contents, replacing the old ones.', 'file-explorer' ), required: true ),
+				],
+			],
+		] );
+
+		// Download a file
+		register_rest_route( $this->root, '/files/download', [
+			'methods'             => WP_REST_Server::READABLE,
+			'callback'            => [ $fs_controller, 'download' ],
+			'permission_callback' => $this->permission( Capabilities::READ ),
+			'args'                => [
+				'path'   => $this->pathArg( __( 'Path (relative to WP root dir) of the file to download. Files that usually hold secrets (e.g. wp-config.php) are refused with 403 protected_path.', 'file-explorer' ) ),
+				'inline' => $this->boolArg( __( 'Whether to show an image, audio or video file instead of downloading it. Ignored for other types.', 'file-explorer' ), default: false ),
+			],
+		] );
+
 		// Upload a single file
 		register_rest_route( $this->root, '/files/upload', [
 			'methods'             => WP_REST_Server::CREATABLE,
@@ -241,6 +294,25 @@ final readonly class ApiRoutes
 		return is_string( $param )
 			&& $param !== ''
 			&& preg_match( '/[\x00-\x1F\x7F]/', $param ) !== 1;
+	}
+
+	/**
+	 * Schema for text contents. The raw value reaches the service: sanitizing would change the file.
+	 *
+	 * @param string $description Argument description.
+	 * @param bool   $required    Whether the argument is required.
+	 *
+	 * @return array<string, mixed> Argument schema for `register_rest_route()`.
+	 */
+	private function contentArg( string $description, bool $required ): array
+	{
+		return [
+			'description'       => $description,
+			'type'              => 'string',
+			'required'          => $required,
+			'sanitize_callback' => static fn ( $param ) => $param,
+			'validate_callback' => static fn ( $param ) => is_string( $param ),
+		];
 	}
 
 	/**

@@ -10,8 +10,10 @@ use Usefulteam\FileExplorer\Modules\Fs\Dto\UploadItemResultData;
 use Usefulteam\FileExplorer\Modules\Fs\Dto\WpDirListItemData;
 use Usefulteam\FileExplorer\Modules\Fs\Response\DirListResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\ExtractResponse;
+use Usefulteam\FileExplorer\Modules\Fs\Response\FileContentResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\FsItemResponse;
 use Usefulteam\FileExplorer\Modules\Fs\Response\UploadMultipleResponse;
+use Usefulteam\FileExplorer\Modules\Fs\Services\DownloadStreamer;
 use Usefulteam\FileExplorer\Modules\Fs\Services\FileSystemService;
 use WP_Error;
 use WP_REST_Request;
@@ -311,6 +313,172 @@ final class FileSystemController extends BaseController
 				data: $result instanceof WP_Error ? null : $result,
 			),
 			$status,
+		);
+	}
+
+	/**
+	 * Create a directory.
+	 *
+	 * @param WP_REST_Request $request The request object.
+	 * @return WP_REST_Response Body: FsItemResponse.
+	 */
+	public function createDirectory( WP_REST_Request $request ): WP_REST_Response
+	{
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		return $this->itemResponse(
+			$fs->createDirectory( $this->pathParam( $request, 'path' ) ?? '' ),
+			__( 'Directory created successfully.', 'file-explorer' ),
+		);
+	}
+
+	/**
+	 * Create a text file.
+	 *
+	 * @param WP_REST_Request $request The request object.
+	 * @return WP_REST_Response Body: FsItemResponse.
+	 */
+	public function createContent( WP_REST_Request $request ): WP_REST_Response
+	{
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$content = $request->get_param( 'content' );
+
+		return $this->itemResponse(
+			$fs->createText( $this->pathParam( $request, 'path' ) ?? '', is_string( $content ) ? $content : '' ),
+			__( 'File created successfully.', 'file-explorer' ),
+		);
+	}
+
+	/**
+	 * Replace the contents of a text file.
+	 *
+	 * @param WP_REST_Request $request The request object.
+	 * @return WP_REST_Response Body: FsItemResponse.
+	 */
+	public function saveContent( WP_REST_Request $request ): WP_REST_Response
+	{
+		$content = $request->get_param( 'content' );
+
+		// Never empty a file because the content is missing or malformed.
+		if ( ! is_string( $content ) ) {
+			return new WP_REST_Response(
+				new FsItemResponse( success: false, message: __( 'No content provided.', 'file-explorer' ) ),
+				400,
+			);
+		}
+
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		return $this->itemResponse(
+			$fs->saveText( $this->pathParam( $request, 'path' ) ?? '', $content ),
+			__( 'File saved successfully.', 'file-explorer' ),
+		);
+	}
+
+	/**
+	 * Read a text file.
+	 *
+	 * @param WP_REST_Request $request The request object.
+	 * @return WP_REST_Response Body: FileContentResponse.
+	 */
+	public function readContent( WP_REST_Request $request ): WP_REST_Response
+	{
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$result = $fs->readText( $this->pathParam( $request, 'path' ) ?? '' );
+
+		return new WP_REST_Response(
+			new FileContentResponse(
+				success: ! ( $result instanceof WP_Error ),
+				message: $result instanceof WP_Error ? $result->get_error_message() : __( 'File read successfully.', 'file-explorer' ),
+				data: $result instanceof WP_Error ? null : $result,
+			),
+			$result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200,
+		);
+	}
+
+	/**
+	 * Download a file, or show an image, audio or video file inline.
+	 *
+	 * The bytes don't fit in a JSON response: the returned one carries the status and headers, and
+	 * the body is streamed when WordPress is about to send that same response.
+	 *
+	 * @param WP_REST_Request $request The request object.
+	 * @return WP_REST_Response Body: the file, or BaseResponse on failure.
+	 */
+	public function download( WP_REST_Request $request ): WP_REST_Response
+	{
+		$fs = $this->fs();
+
+		if ( $fs instanceof WP_Error ) {
+			return $this->unavailableResponse( $fs );
+		}
+
+		$file = $fs->download( $this->pathParam( $request, 'path' ) ?? '' );
+
+		if ( $file instanceof WP_Error ) {
+			return $this->unavailableResponse( $file );
+		}
+
+		$streamer = new DownloadStreamer(
+			$file,
+			$this->boolParam( $request, 'inline' ),
+			$request->get_header( 'range' ),
+			$request->get_header( 'if_range' ),
+		);
+
+		$response = new WP_REST_Response( null, $streamer->status, $streamer->headers );
+
+		add_filter(
+			'rest_pre_serve_request',
+			static function ( mixed $served, mixed $result, mixed $served_request ) use ( $response, $streamer ): mixed {
+				if ( $served || $result !== $response ) {
+					return $served;
+				}
+
+				if ( ! $served_request instanceof WP_REST_Request || $served_request->get_method() !== 'HEAD' ) {
+					$streamer->send();
+				}
+
+				return true;
+			},
+			10,
+			3,
+		);
+
+		return $response;
+	}
+
+	/**
+	 * @param FsItemData|WP_Error $result  Result of a service call.
+	 * @param string              $message Message on success.
+	 */
+	private function itemResponse( FsItemData|WP_Error $result, string $message ): WP_REST_Response
+	{
+		return new WP_REST_Response(
+			new FsItemResponse(
+				success: ! ( $result instanceof WP_Error ),
+				message: $result instanceof WP_Error ? $result->get_error_message() : $message,
+				data: $result instanceof WP_Error ? null : $result,
+			),
+			$result instanceof WP_Error ? $this->wpErrorToHttpStatus( $result ) : 200,
 		);
 	}
 

@@ -62,7 +62,7 @@ final class CapabilitiesTest extends TestCase
 
 		$routes = $this->registeredRoutes();
 
-		$this->assertCount( 10, $routes );
+		$this->assertCount( 15, $routes );
 
 		foreach ( $routes as $name => $route ) {
 			$this->assertFalse( ( $route['permission_callback'] )(), "$name should be refused (rest_forbidden)" );
@@ -173,10 +173,14 @@ final class CapabilitiesTest extends TestCase
 	{
 		$routes = $this->registeredRoutes();
 
-		$this->assertTrue( ( $routes['GET /files']['permission_callback'] )() );
+		$reads = [ 'GET /files', 'GET /files/content', 'GET /files/download' ];
+
+		foreach ( $reads as $name ) {
+			$this->assertTrue( ( $routes[ $name ]['permission_callback'] )(), $name );
+		}
 
 		foreach ( $routes as $name => $route ) {
-			if ( $name === 'GET /files' ) {
+			if ( in_array( $name, $reads, true ) ) {
 				continue;
 			}
 
@@ -193,6 +197,12 @@ final class CapabilitiesTest extends TestCase
 		$this->assertSame( 200, $list->get_status() );
 		$this->assertNoAbsolutePath( $list );
 
+		$read = $controller->readContent( $this->request( [ 'path' => '/wp-content/x.txt' ] ) );
+
+		$this->assertSame( 200, $read->get_status() );
+		$this->assertFalse( $read->get_data()->data->editable );
+		$this->assertNoAbsolutePath( $read );
+
 		foreach ( $this->allOperations( $controller ) as $operation => $response ) {
 			$this->assertSame( 403, $response->get_status(), $operation );
 			$this->assertNoAbsolutePath( $response );
@@ -201,6 +211,9 @@ final class CapabilitiesTest extends TestCase
 		$this->assertFileExists( ABSPATH . 'wp-content/x.txt' );
 		$this->assertFileDoesNotExist( ABSPATH . 'wp-content/y.txt' );
 		$this->assertFileDoesNotExist( ABSPATH . 'wp-content/out' );
+		$this->assertFileDoesNotExist( ABSPATH . 'wp-content/new-dir' );
+		$this->assertFileDoesNotExist( ABSPATH . 'wp-content/new.txt' );
+		$this->assertSame( 'x', file_get_contents( ABSPATH . 'wp-content/x.txt' ) );
 	}
 
 	/**
@@ -230,6 +243,9 @@ final class CapabilitiesTest extends TestCase
 			'archive'        => $controller->archive( $this->request( [ 'paths' => [ '/wp-content/dir' ], 'destination' => '/wp-content/a.zip' ] ) ),
 			'extract'        => $controller->extractArchive( $this->request( [ 'path' => '/wp-content/z.zip', 'destination' => '/wp-content/out' ] ) ),
 			'chmod'          => $controller->chmod( $this->request( [ 'path' => '/wp-content/x.txt', 'mode' => '0644' ] ) ),
+			'createDirectory' => $controller->createDirectory( $this->request( [ 'path' => '/wp-content/new-dir' ] ) ),
+			'createContent'   => $controller->createContent( $this->request( [ 'path' => '/wp-content/new.txt' ] ) ),
+			'saveContent'     => $controller->saveContent( $this->request( [ 'path' => '/wp-content/x.txt', 'content' => 'changed' ] ) ),
 		];
 	}
 

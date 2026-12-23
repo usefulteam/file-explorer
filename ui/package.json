@@ -1,0 +1,39 @@
+{
+	"name": "file-explorer-ui",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite build --watch --mode development",
+		"build": "vite build",
+		"typecheck": "tsc --noEmit --project tsconfig.json",
+		"format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+		"format:check": "prettier --check \"src/**/*.{ts,tsx,css}\"",
+		"check": "pnpm typecheck && pnpm format:check"
+	},
+	"dependencies": {
+		"@codemirror/autocomplete": "^6.20.4",
+		"@codemirror/commands": "^6.11.2",
+		"@codemirror/language": "^6.13.1",
+		"@codemirror/language-data": "^6.5.2",
+		"@codemirror/search": "^6.7.3",
+		"@codemirror/state": "^6.7.6",
+		"@codemirror/view": "^6.44.3",
+		"@lezer/highlight": "^1.2.5",
+		"@lucide/solid": "^1.95.0",
+		"@solidjs/web": "^2.0.6",
+		"solid-js": "^2.0.6"
+	},
+	"devDependencies": {
+		"@solidjs/vite-plugin": "^3.0.1",
+		"@tailwindcss/vite": "^4.3.5",
+		"@types/node": "^26.6.12",
+		"prettier": "^3.10.3",
+		"prettier-plugin-tailwindcss": "^0.8.1",
+		"tailwindcss": "^4.3.5",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.5"
+	},
+	"engines": {
+		"node": ">=24"
+	}
+}

@@ -21,10 +21,12 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
      If there are **no tags yet**, the current version has never been released. Ask whether to tag it as is or bump first.
    - If nothing has changed and there are no unpushed commits, tell the user there's nothing to release.
 
-2. **Verify**: both must pass with zero errors, or stop and report:
+2. **Verify**: all must pass with zero errors, or stop and report:
    ```powershell
    composer test
    composer analyse
+   pnpm --dir ui install --frozen-lockfile
+   pnpm --dir ui check
    ```
 
 3. **Pick the version bump** (semver, project is pre-1.0). Decide it yourself, don't ask:
@@ -39,7 +41,7 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
      in the header, `"php"` in `composer.json` and the README's Requirements all agree.
 
 5. **Commit**: put the version bump in the **same commit** as the changes.
-   - Stage only the files that belong to the release. Never stage `vendor/`, `.phpunit.cache/` or `tests/tmp/`.
+   - Stage only the files that belong to the release. Never stage `vendor/`, `build/`, `node_modules/`, `.phpunit.cache/` or `tests/tmp/`.
    - **Subject**: imperative mood, **under 50 characters**, no type prefix (repo convention), describing the change,
      e.g. `Reject symlinked upload destinations`. Don't use "bump version" as the subject
      unless the commit contains nothing else.
@@ -65,12 +67,12 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
    re-run `composer test`, move the tag to the new HEAD (`git tag -f vX.Y.Z`; this is safe because the
    tag hasn't been pushed yet), then push again.
 
-8. **Build the zip** (always, it's attached to the GitHub release). The plugin won't load without `vendor/`, so a
-   plain `git archive` isn't installable. Build it from the tag:
+8. **Build the zip** (always, it's attached to the GitHub release). The plugin needs `vendor/` and the built
+   admin UI (`build/`), so a plain `git archive` isn't installable. Build it from the tag:
    ```powershell
    composer build -- vX.Y.Z
    ```
-   This writes `dist/file-explorer-X.Y.Z.zip` (not committed) with production dependencies only. The script
+   This writes `dist/file-explorer-X.Y.Z.zip` (not committed) with the built UI and production dependencies only. It needs pnpm. The script
    (`bin/build.php`) checks the contents and versions itself and fails if something is wrong. Stop and report if it does.
 9. **GitHub release**: `gh` is installed and authenticated. Write the notes to a file in the scratchpad
    (a short summary, then `### Added` / `### Changed` / `### Fixed` bullets for the commits since the previous
@@ -88,4 +90,4 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
 - Don't skip hooks (`--no-verify`) or amend commits that were already pushed.
 - Don't re-push or move a tag that already exists on origin. Bump to the next version instead.
 - Don't release with failing tests or PHPStan errors, and don't add a baseline to get there.
-- Don't commit `vendor/` or `dist/` to make a release installable. Build the zip instead.
+- Don't commit `vendor/`, `build/` or `dist/` to make a release installable. Build the zip instead.

@@ -2,22 +2,23 @@
 
 ## Project Overview
 
-**File Explorer** (`usefulteam/file-explorer`) is a WordPress plugin that lets administrators manage the files of a WordPress install over a REST API, without FTP or SSH.
+**File Explorer** (`usefulteam/file-explorer`) is a WordPress plugin that lets administrators manage the files of a WordPress install from wp-admin or over a REST API, without FTP or SSH.
 
 ### Purpose
-- List, rename, copy, move, delete, chmod and upload files, and create or extract zip archives
+- List, read, edit, rename, copy, move, delete, chmod, upload and download files, and create or extract zip archives
 - Expose everything under `/wp-json/file-explorer/v1/...`, sandboxed to the WordPress root (`ABSPATH`)
-- The plugin is **API-only** for now. `modules/Spa` (the future admin UI) is a stub.
+- An admin UI: a SolidJS SPA in `ui/`, served by `modules/Spa`. It's only a client of the REST API.
 
 ### Tech Stack
 - **Language**: PHP **8.4+** (`declare( strict_types=1 );` everywhere). Feel free to use 8.4 features such as `array_any` / `array_all` / `array_find`.
 - **Platform**: WordPress **6.8+** → [REST API Handbook](https://developer.wordpress.org/rest-api/), [WP_Filesystem](https://developer.wordpress.org/reference/classes/wp_filesystem_base/)
 - **Package Manager**: Composer (PSR-4 autoload, `vendor/` is **not** committed)
+- **Admin UI**: SolidJS **2** (its API differs from 1.x), TypeScript, Vite, Tailwind CSS 4, pnpm. Built into `build/` (**not** committed)
 - **Tests**: PHPUnit 12 + [Brain Monkey](https://giuseppe-mazzapica.gitbook.io/brain-monkey)
 - **Static analysis**: PHPStan level 6 + `szepeviktor/phpstan-wordpress`, **no baseline**
 
 ### Local Environment
-- Windows + PowerShell. PHP 8.4 CLI and Composer are on `PATH`.
+- Windows + PowerShell. PHP CLI (8.4+), Composer, Node.js and pnpm are on `PATH`.
 - **WordPress is NOT installed locally.** WP functions can only be exercised through the test harness (stubs in `tests/stubs/` and Brain Monkey mocks) or on a real WP site the user provides.
 - The `zip` PHP extension is needed for archive features and tests.
 
@@ -40,7 +41,8 @@
 - New development-only files in the repo root must be marked `export-ignore` in `.gitattributes`, so they don't ship.
 - **Never edit `vendor/` by hand.**
 - On Windows, Composer's `.bat` wrapper eats `^` in PowerShell. Write constraints as `~X.Y` on the command line, or edit `composer.json` directly.
-- Runtime dependencies are a last resort: anything in `require` ships to every site that installs the plugin. Prefer WordPress core APIs and the PHP standard library.
+- The admin UI has its own `package.json`. Run pnpm in `ui/`: `pnpm install`, `pnpm add <package>`, `pnpm build`. Commit `ui/pnpm-lock.yaml`, never `build/` or `node_modules/`.
+- PHP runtime dependencies are a last resort: anything in `require` ships to every site that installs the plugin. Prefer WordPress core APIs and the PHP standard library.
 
 ---
 
@@ -62,6 +64,8 @@ Security is the **top priority**: this plugin gives write access to the whole Wo
 - **`DISALLOW_FILE_MODS`** makes the plugin read-only. Respect it for every non-listing operation.
 - **Archives**: entries are checked all-or-nothing before anything is written (Zip Slip, zip bombs, limits).
 - **Symlinks** are never followed during recursive operations.
+- **File contents**: secret files (`PathPolicy::isSecretFile()`) are never readable or downloadable. `DownloadStreamer::INLINE_TYPES` lists the only types shown inline; never add one that can run script in the page (HTML, XML, PDF…).
+- **The UI is not a safety rail.** Hiding a button is a convenience; the server must refuse the operation itself.
 
 If a task seems to require relaxing any of these, stop and ask the user first.
 
@@ -85,6 +89,11 @@ If a task seems to require relaxing any of these, stop and ask the user first.
 - New filters are prefixed `file_explorer_`, re-validate whatever they return (filter values are only typed by PHPDoc), and are documented in the README's **Filters** section.
 - All user-facing strings are translatable with the `file-explorer` text domain.
 - Maintain consistency with existing code patterns.
+- **Admin UI (`ui/src/`)**:
+  - `services/` (API client, file operations, i18n, theme, toasts), `primitives/` (state), `components/` (markup). Components never call `fetch`.
+  - Wrap every user-facing text in `__( "literal" )` and add it to `modules/Spa/UiStrings.php` (`UiStringsTest` compares them).
+  - Hide what the user may not do with `config.can`, and offer editing only when the API says `editable`.
+  - Prettier formats the code: `pnpm format`.
 
 ### 2. File Size
 - `FileSystemService.php` is already very large (about 1,900 lines). **Don't add new feature areas to it.** Put new, separable logic in its own class under `modules/Fs/Services/` (like `PathPolicy`, `ArchiveCreator` and `ArchiveExtractor`) and inject or call it from the service.
@@ -112,6 +121,13 @@ If a task seems to require relaxing any of these, stop and ask the user first.
 ```powershell
 composer test      # PHPUnit + Brain Monkey
 composer analyse   # PHPStan level 6, no baseline
+```
+
+When `ui/` changed, also run these in `ui/`:
+
+```powershell
+pnpm check         # TypeScript and Prettier
+pnpm build         # Into build/
 ```
 
 - **Never** add a PHPStan baseline or `@phpstan-ignore` to make analysis pass, and never weaken, skip or delete a test to make it pass. Fix the code.
@@ -168,7 +184,7 @@ composer analyse   # PHPStan level 6, no baseline
 
 ### When Asked to Commit & Push
 
-1. **Stage changes**: stage only the files that belong to the change (`git add <paths>`). Never stage `vendor/`, `.phpunit.cache/` or `tests/tmp/`.
+1. **Stage changes**: stage only the files that belong to the change (`git add <paths>`). Never stage `vendor/`, `build/`, `node_modules/`, `.phpunit.cache/` or `tests/tmp/`.
 
 2. **Commit with proper format**:
    - **Subject line**: < 50 characters, imperative mood, no type prefix (matches the repo history, e.g. `Require PHP 8.4+`)
@@ -209,13 +225,16 @@ file-explorer/
 │   │   ├── Dto/              # final readonly result DTOs
 │   │   ├── Response/         # Fs response envelopes
 │   │   ├── Services/         # FileSystemService (public API), PathSandbox, PathPolicy, Capabilities,
-│   │   │                     #   ArchiveCreator, ExtractionPlanner, ArchiveExtractor, TreeScanner, MessageFormat
+│   │   │                     #   ArchiveCreator, ExtractionPlanner, ArchiveExtractor, TreeScanner, MessageFormat,
+│   │   │                     #   FileReader, FileWriter, DownloadStreamer
 │   │   └── FsSetup.php       # Module bootstrap (wires ApiRoutes)
-│   └── Spa/                  # Future admin UI (stub)
+│   └── Spa/                  # Admin page that serves the UI (AdminPage) + its translatable texts (UiStrings)
 ├── tests/
 │   ├── bootstrap.php         # Temp ABSPATH per run, loads stubs
 │   ├── stubs/                # Minimal WordPress function/class stubs
 │   └── Unit/                 # PHPUnit tests (extend Tests\Unit\TestCase)
+├── ui/                       # Admin UI source (SolidJS SPA, own package.json)
+├── build/                    # Built admin UI (untracked, DO NOT EDIT)
 ├── vendor/                   # Composer deps (untracked, DO NOT EDIT)
 ├── App.php                   # Hooks modules on plugins_loaded
 ├── Config.php                # Plugin metadata (file path, version)
@@ -230,7 +249,7 @@ file-explorer/
 
 ## Available Tools
 
-- Terminal commands (PowerShell 7): `php`, `composer`, `git`, `gh` (authenticated)
+- Terminal commands (PowerShell 7): `php`, `composer`, `node`, `pnpm`, `git`, `gh` (authenticated)
 - No local WordPress install or database
 
 ---

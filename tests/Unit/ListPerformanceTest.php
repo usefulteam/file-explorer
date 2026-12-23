@@ -58,7 +58,7 @@ final class ListPerformanceTest extends TestCase
 
 		( new ApiRoutes() )->handleRestApiInit();
 
-		$this->assertCount( 10, $routes );
+		$this->assertCount( 15, $routes );
 
 		foreach ( $routes as $route ) {
 			$this->assertIsArray( $route['callback'] );
