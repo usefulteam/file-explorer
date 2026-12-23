@@ -64,7 +64,7 @@ Security is the **top priority**: this plugin gives write access to the whole Wo
 - **`DISALLOW_FILE_MODS`** makes the plugin read-only. Respect it for every non-listing operation.
 - **Archives**: entries are checked all-or-nothing before anything is written (Zip Slip, zip bombs, limits).
 - **Symlinks** are never followed during recursive operations.
-- **File contents**: secret files (`PathPolicy::isSecretFile()`) are never readable or downloadable. `DownloadStreamer::INLINE_TYPES` lists the only types shown inline; never add one that can run script in the page (HTML, XML, PDF…).
+- **File contents**: secret files (`PathPolicy::isSecretFile()`) are never readable or downloadable. The only exception is `WpConfigEditing`: the root's own `wp-config.php`, when the site owner set `FILE_EXPLORER_EDIT_WP_CONFIG`. Never turn that constant into a setting. `DownloadStreamer::INLINE_TYPES` lists the only types shown inline; never add one that can run script in the page (HTML, XML, PDF…).
 - **The UI is not a safety rail.** Hiding a button is a convenience; the server must refuse the operation itself.
 
 If a task seems to require relaxing any of these, stop and ask the user first.
@@ -226,7 +226,7 @@ file-explorer/
 │   │   ├── Response/         # Fs response envelopes
 │   │   ├── Services/         # FileSystemService (public API), PathSandbox, PathPolicy, Capabilities,
 │   │   │                     #   ArchiveCreator, ExtractionPlanner, ArchiveExtractor, TreeScanner, MessageFormat,
-│   │   │                     #   FileReader, FileWriter, DownloadStreamer
+│   │   │                     #   FileReader, FileWriter, DownloadStreamer, WpConfigEditing
 │   │   └── FsSetup.php       # Module bootstrap (wires ApiRoutes)
 │   └── Spa/                  # Admin page that serves the UI (AdminPage) + its translatable texts (UiStrings)
 ├── tests/

@@ -13,7 +13,8 @@ use WP_Filesystem_Base;
  * Reads file contents for `FileSystemService::readText()` and `FileSystemService::download()`.
  *
  * Files that usually hold secrets (`PathPolicy::isSecretFile()`: `wp-config.php`, `.env` and their
- * variants) can't be read, for the same reason they can't be copied or archived.
+ * variants) can't be read, for the same reason they can't be copied or archived. The site owner can
+ * make an exception for the root's own `wp-config.php` (`WpConfigEditing`).
  */
 final readonly class FileReader
 {
@@ -24,6 +25,7 @@ final readonly class FileReader
 		private WP_Filesystem_Base $wpfs,
 		private PathSandbox $sandbox,
 		private PathPolicy $policy,
+		private WpConfigEditing $wpConfig,
 	)
 	{
 	}
@@ -147,7 +149,7 @@ final readonly class FileReader
 			);
 		}
 
-		if ( $this->policy->checkReadInto( $file ) instanceof WP_Error ) {
+		if ( $this->policy->checkReadInto( $file ) instanceof WP_Error && ! $this->wpConfig->allows( $file ) ) {
 			return self::secretError( $file );
 		}
 
@@ -172,9 +174,11 @@ final readonly class FileReader
 		return $target !== false
 			&& Capabilities::check( Capabilities::WRITE ) === true
 			&& Capabilities::check( Capabilities::DELETE ) === true
-			&& $this->policy->checkModify( $file ) === true
-			&& $this->policy->checkCreate( $file ) === true
-			&& $this->policy->checkCreate( $target ) === true
+			&& ( $this->wpConfig->allows( $file ) || (
+				$this->policy->checkModify( $file ) === true
+				&& $this->policy->checkCreate( $file ) === true
+				&& $this->policy->checkCreate( $target ) === true
+			) )
 			&& $this->wpfs->is_writable( $target )
 			// Saving creates a new file next to it.
 			&& $this->wpfs->is_writable( dirname( $target ) );

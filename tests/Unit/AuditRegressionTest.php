@@ -153,6 +153,10 @@ final class AuditRegressionTest extends TestCase
 		return [
 			'nested install'   => [ 'wp-config.php' ],
 			'config backup'    => [ 'wp-config.php.bak' ],
+			'config copy'      => [ 'wp-config-backup.php' ],
+			'config no php'    => [ 'WP-Config.bak' ],
+			'config swap file' => [ '.wp-config.php.swp' ],
+			'config on macOS'  => [ '._wp-config.php' ],
 			'dotenv'           => [ '.env' ],
 			'dotenv variant'   => [ '.env.local' ],
 			'dotenv backup'    => [ '.env~' ],

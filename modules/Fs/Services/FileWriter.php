@@ -19,6 +19,7 @@ final readonly class FileWriter
 		private WP_Filesystem_Base $wpfs,
 		private PathSandbox $sandbox,
 		private PathPolicy $policy,
+		private WpConfigEditing $wpConfig,
 	)
 	{
 	}
@@ -80,6 +81,8 @@ final readonly class FileWriter
 	 *
 	 * Like every replacement, this needs the delete capability as well as write.
 	 *
+	 * `wp-config.php` can only be saved when `WpConfigEditing` allows it, and must be valid.
+	 *
 	 * @param string   $path        WP-relative path of the file.
 	 * @param string   $content     New contents, possibly empty.
 	 * @param int|null $lastModUnix Only save if the file was last modified at this time, so that a
@@ -87,8 +90,8 @@ final readonly class FileWriter
 	 *
 	 * @return string|WP_Error Absolute path; or 400 `path_required` / `not_a_file` / `checkContent()`
 	 *                         errors, 403 (authorisation, sandbox, `protected_path`,
-	 *                         `blocked_file_type`), 404 `not_found`, 409 `file_changed` or
-	 *                         500 `save_failed`.
+	 *                         `blocked_file_type`), 404 `not_found`, 409 `file_changed`,
+	 *                         422 `invalid_wp_config` or 500 `save_failed`.
 	 */
 	public function saveText( string $path, string $content, ?int $lastModUnix = null ): string|WP_Error
 	{
@@ -98,9 +101,11 @@ final readonly class FileWriter
 			return $file;
 		}
 
+		$is_wp_config = $this->wpConfig->allows( $file );
+
 		$denied = PathPolicy::firstError(
 			Capabilities::check( Capabilities::DELETE ),
-			$this->policy->checkModify( $file ),
+			$is_wp_config ? true : $this->policy->checkModify( $file ),
 		);
 
 		if ( $denied !== null ) {
@@ -127,8 +132,9 @@ final readonly class FileWriter
 		$target = FileReader::realFile( $file );
 
 		$denied = PathPolicy::firstError(
-			$target === false ? true : $this->policy->checkCreate( $target ),
+			$target === false || $is_wp_config ? true : $this->policy->checkCreate( $target ),
 			$this->checkContent( $content ),
+			$is_wp_config ? WpConfigEditing::check( $content ) : true,
 		);
 
 		if ( $denied !== null ) {
@@ -152,6 +158,11 @@ final readonly class FileWriter
 				message: __( 'Failed to save the file. Check its permissions.', 'file-explorer' ),
 				data: ['status' => 500]
 			);
+		}
+
+		if ( $is_wp_config ) {
+			// Otherwise the old version may keep running for a while.
+			wp_opcache_invalidate( $target, true );
 		}
 
 		return $file;
@@ -227,6 +238,10 @@ final readonly class FileWriter
 			return $item;
 		}
 
+		if ( $this->wpConfig->allows( $item ) ) {
+			return $item;
+		}
+
 		$denied = $this->policy->checkCreate( $item );
 
 		if ( $denied instanceof WP_Error ) {
@@ -261,7 +276,9 @@ final readonly class FileWriter
 	private function replace( string $file, string $content ): bool
 	{
 		$perms = @fileperms( $file );
-		$temp  = dirname( $file ) . '/.fe-save-' . bin2hex( random_bytes( 6 ) ) . '.tmp';
+		$temp  = dirname( $file ) . '/.fe-save-' . bin2hex( random_bytes( 6 ) )
+			// If a crash leaves it behind, PHP code (`wp-config.php`) must not be served as text.
+			. ( str_ends_with( strtolower( $file ), '.php' ) ? '.php' : '.tmp' );
 
 		if ( ! $this->write( $temp, $content, $perms === false ? FS_CHMOD_FILE : $perms & 0o777 ) ) {
 			return false;

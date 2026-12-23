@@ -24,8 +24,9 @@ use WP_Error;
  *   `file_explorer_blocked_extensions`.
  *
  * On top of those, files that usually hold secrets (`wp-config.php` and `.env`, with their backup
- * and per-environment variants) can't be copied, moved, renamed or archived anywhere in the root,
- * so they can't end up under a readable name (see `checkReadInto()`).
+ * and per-environment variants) can't be read, copied, moved, renamed or archived anywhere in the root,
+ * so they can't end up under a readable name (see `checkReadInto()`). `WpConfigEditing` is the only
+ * exception, and only for opening and saving the root's own `wp-config.php`.
  *
  * Both filters can only **add** entries. Removing defaults ("god mode") also needs the
  * `file_explorer_god_mode` filter to return true, and is impossible while `DISALLOW_FILE_EDIT`
@@ -169,7 +170,8 @@ final class PathPolicy
 
 	/**
 	 * Whether a file with this name usually holds credentials: `wp-config.php` or `.env`, including
-	 * variants such as `wp-config.php.bak` or `.env.local`, but not templates (`.env.example`).
+	 * variants such as `wp-config.php.bak`, `wp-config-old.php`, an editor's `.wp-config.php.swp` or
+	 * `.env.local`, but not templates (`wp-config-sample.php`, `.env.example`).
 	 *
 	 * @param string $name File name (a single segment).
 	 */
@@ -177,8 +179,8 @@ final class PathPolicy
 	{
 		$name = self::normalizeSegment( $name );
 
-		return preg_match( '/^(?:wp-config\.php|\.env(?![a-z0-9_]))/', $name ) === 1
-			&& preg_match( '/^\.env\.(?:example|sample|dist|template)$/', $name ) !== 1;
+		return preg_match( '/^(?:[._#]*wp-config|\.env(?![a-z0-9_]))/', $name ) === 1
+			&& preg_match( '/^(?:wp-config-sample\.php|\.env\.(?:example|sample|dist|template))$/', $name ) !== 1;
 	}
 
 	/**

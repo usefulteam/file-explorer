@@ -177,6 +177,8 @@ export default function PreviewContent(props: PreviewContentProps) {
 							when={
 								(item.type === FileType.TEXT || item.type === FileType.CODE) &&
 								(item.size ?? 0) > 0 &&
+								// It starts with the database password: only show it when opened.
+								item.name !== "wp-config.php" &&
 								(item.size ?? 0) <= SNIPPET_MAX_BYTES
 							}
 						>

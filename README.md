@@ -167,7 +167,7 @@ Every endpoint answers with the same envelope (except a successful [download](#d
 | 409    | Conflict (e.g. the target exists, or a file changed since you read it)                     |
 | 413    | A limit was exceeded                                                                       |
 | 416    | Download range outside the file                                                            |
-| 422    | Unusable input (e.g. symlinks in a directory to copy, a corrupt zip, a binary file as text) |
+| 422    | Unusable input (e.g. symlinks in a directory to copy, a corrupt zip, a binary file as text, a broken `wp-config.php`) |
 | 500    | Filesystem failure                                                                         |
 | 503    | No direct filesystem access                                                                |
 | 507    | Not enough disk space                                                                      |
@@ -247,7 +247,22 @@ Deleting, renaming or moving a directory that **contains** a protected path is r
 
 A symlink to a protected directory doesn't help: new items inside it are refused too.
 
-**Files that usually hold secrets** can't be **read, downloaded, copied, moved, renamed or archived**, nor created or saved, so they can't end up somewhere readable like `wp-content/uploads`. That covers `wp-config.php` and `.env` in any directory, including variants such as `wp-config.php.bak` and `.env.local`, but not templates like `.env.example`. Copying or archiving a directory that contains one is refused as a whole, and so is copying or archiving the root. Outside the root's own `wp-config.php`, these files can still be deleted.
+**Files that usually hold secrets** can't be **read, downloaded, copied, moved, renamed or archived**, nor created or saved, so they can't end up somewhere readable like `wp-content/uploads`. That covers `wp-config.php` and `.env` in any directory, including variants such as `wp-config-old.php`, `wp-config.bak` and `.env.local`, but not templates like `wp-config-sample.php` and `.env.example`. Copying or archiving a directory that contains one is refused as a whole, and so is copying or archiving the root. Outside the root's own `wp-config.php`, these files can still be deleted.
+
+### Editing `wp-config.php`
+
+`wp-config.php` can't be opened or edited by default: it holds the database password, and a mistake in it takes the whole site down. If you want to edit it here, add this line to the file yourself first (over FTP, SSH or your hosting panel):
+
+```php
+define( 'FILE_EXPLORER_EDIT_WP_CONFIG', true );
+```
+
+It's a constant instead of a setting, so someone who gets into an administrator account can't switch it on. **While it's on, whoever has such an account can read the database password and run code through this file.** Remove the line when you're done.
+
+- Only the `wp-config.php` in the WordPress root can then be read, downloaded and saved, and only if it isn't a symlink. Copies of it stay blocked, and it still can't be deleted, renamed, moved, copied, archived or chmodded.
+- The user also needs WordPress's `edit_plugins` capability (administrators, or super admins on multisite). `DISALLOW_FILE_EDIT` and `DISALLOW_FILE_MODS` still keep it locked.
+- Saving is refused (422) if the file has a PHP syntax error, doesn't start with `<?php` or no longer loads `wp-settings.php`. Wrong values, such as a bad database password, aren't noticed.
+- PHP's `tokenizer` extension is needed for that check. Without it, the file stays locked.
 
 ### Blocked file types (403)
 
@@ -368,7 +383,7 @@ GET /wp-json/file-explorer/v1/files/content?path=...
 | `path`      | ✅       | `/wp-content/notes.txt` |
 
 - Only UTF-8 text without NUL characters (422 otherwise), up to 2 MiB (413). Change the limit with `file_explorer_max_text_bytes`. [Download](#download) has neither restriction.
-- [Files that usually hold secrets](#protected-paths-403) get a 403.
+- [Files that usually hold secrets](#protected-paths-403) get a 403 (`wp-config.php` can be [unlocked](#editing-wp-configphp)).
 - **Returns** `name`, `wppath`, `size`, `lastmodunix`, `content` and `editable`. `editable` tells whether you may [save](#save-text-file) the file: it's `false` for protected paths, blocked types such as PHP, read-only files or directories, and users who can't write.
 
 ```json
@@ -433,7 +448,7 @@ GET /wp-json/file-explorer/v1/files/download?path=...
 - **Returns** the file itself, streamed, so big files don't need a big `memory_limit`. Errors use the usual envelope.
 - Files are sent as `application/octet-stream` attachments. With `inline=true`, images, audio and video get their real content type and can be shown in a page. Other types, such as HTML, are never shown inline, because they'd run with the visitor's wp-admin session.
 - A single `Range` is supported (206, or 416 if it's outside the file), with `If-Range`.
-- [Files that usually hold secrets](#protected-paths-403) get a 403.
+- [Files that usually hold secrets](#protected-paths-403) get a 403 (`wp-config.php` can be [unlocked](#editing-wp-configphp)).
 
 ```bash
 curl "https://your-site.com/wp-json/file-explorer/v1/files/download?path=/wp-content/uploads/a.mp4" \

@@ -1369,7 +1369,7 @@ final class FileSystemService
 	 */
 	public function readText( string $path ): FileContentData|WP_Error
 	{
-		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy ) )->readText( $path );
+		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy, new WpConfigEditing( $this->sandbox ) ) )->readText( $path );
 	}
 
 	/**
@@ -1379,7 +1379,7 @@ final class FileSystemService
 	 */
 	public function download( string $path ): DownloadData|WP_Error
 	{
-		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy ) )->download( $path );
+		return ( new FileReader( $this->wpfs, $this->sandbox, $this->policy, new WpConfigEditing( $this->sandbox ) ) )->download( $path );
 	}
 
 	/**
@@ -1417,7 +1417,7 @@ final class FileSystemService
 
 	private function fileWriter(): FileWriter
 	{
-		return new FileWriter( $this->wpfs, $this->sandbox, $this->policy );
+		return new FileWriter( $this->wpfs, $this->sandbox, $this->policy, new WpConfigEditing( $this->sandbox ) );
 	}
 
 	/**
