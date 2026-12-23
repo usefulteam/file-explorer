@@ -167,12 +167,12 @@ async function withFreeName<T>(
 /** Run `action` for each entry, continuing after failures; then report those together. */
 async function forEach<T>(
 	entries: readonly T[],
-	action: (entry: T) => Promise<unknown>,
+	action: (entry: T, index: number) => Promise<unknown>,
 ): Promise<void> {
 	const failures: unknown[] = [];
-	for (const entry of entries) {
+	for (const [index, entry] of entries.entries()) {
 		try {
-			await action(entry);
+			await action(entry, index);
 		} catch (error) {
 			// Without a session, the others would fail too.
 			if (error instanceof ApiError && error.status === 401) throw error;
@@ -228,8 +228,13 @@ const deleteItems = (ids: readonly string[]) =>
 	});
 
 /** One request per file, so that PHP's size limit applies to each instead of to all together. */
-const uploadFiles = (destination: string, files: FileList | File[]) =>
-	forEach(Array.from(files), (file) => {
+const uploadFiles = (
+	destination: string,
+	files: FileList | File[],
+	onProgress: (current: number, total: number) => void,
+) =>
+	forEach(Array.from(files), (file, index) => {
+		onProgress(index + 1, files.length);
 		const body = new FormData();
 		body.set("file", file);
 		body.set("destination", destination);
@@ -267,6 +272,26 @@ async function renameItem(id: string, name: string): Promise<FileSystemItem> {
 	renamePaths(id, item.id);
 	return item;
 }
+
+/**
+ * Save a text file and return its new modification time. With `lastModUnix`, a file that was
+ * modified at another time isn't replaced (409).
+ */
+const writeTextFile = async (
+	path: string,
+	content: string,
+	lastModUnix: number | null,
+) =>
+	(
+		await requestJson<Envelope<ApiItem>>("/files/content", {
+			method: "PUT",
+			body: {
+				path,
+				content,
+				...(lastModUnix !== null && { lastmodunix: lastModUnix }),
+			},
+		})
+	).data.lastmodunix;
 
 /** URL that shows an image, video or audio file. */
 const mediaUrl = (id: string) =>
@@ -311,8 +336,7 @@ export const fileService = {
 				query: { path },
 			})
 		).data,
-	writeTextFile: (path: string, content: string) =>
-		itemRequest("/files/content", "PUT", { path, content }),
+	writeTextFile,
 	pasteItems,
 	deleteItems,
 	zipItems,

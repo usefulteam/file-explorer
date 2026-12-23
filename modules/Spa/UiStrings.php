@@ -55,6 +55,7 @@ final class UiStrings
 			'Clear Selection' => __( 'Clear Selection', 'file-explorer' ),
 			'Close' => __( 'Close', 'file-explorer' ),
 			'Close details pane' => __( 'Close details pane', 'file-explorer' ),
+			'Close Editor' => __( 'Close Editor', 'file-explorer' ),
 			'Close search' => __( 'Close search', 'file-explorer' ),
 			'Close sidebar' => __( 'Close sidebar', 'file-explorer' ),
 			'Code' => __( 'Code', 'file-explorer' ),
@@ -73,6 +74,8 @@ final class UiStrings
 			'Details' => __( 'Details', 'file-explorer' ),
 			'Details & Properties' => __( 'Details & Properties', 'file-explorer' ),
 			'Dismiss' => __( 'Dismiss', 'file-explorer' ),
+			'Discard' => __( 'Discard', 'file-explorer' ),
+			'Discard changes?' => __( 'Discard changes?', 'file-explorer' ),
 			'Download' => __( 'Download', 'file-explorer' ),
 			'Drop here to upload' => __( 'Drop here to upload', 'file-explorer' ),
 			'Edit' => __( 'Edit', 'file-explorer' ),
@@ -83,6 +86,7 @@ final class UiStrings
 			'Extract All (Unzip)' => __( 'Extract All (Unzip)', 'file-explorer' ),
 			'File' => __( 'File', 'file-explorer' ),
 			'File mode' => __( 'File mode', 'file-explorer' ),
+			'File saved.' => __( 'File saved.', 'file-explorer' ),
 			'Filter folders...' => __( 'Filter folders...', 'file-explorer' ),
 			'Folder' => __( 'Folder', 'file-explorer' ),
 			'Folder mode' => __( 'Folder mode', 'file-explorer' ),
@@ -133,6 +137,7 @@ final class UiStrings
 			'Recent' => __( 'Recent', 'file-explorer' ),
 			'Refresh' => __( 'Refresh', 'file-explorer' ),
 			'Rename' => __( 'Rename', 'file-explorer' ),
+			'Replace' => __( 'Replace', 'file-explorer' ),
 			'Save Changes' => __( 'Save Changes', 'file-explorer' ),
 			'Saving...' => __( 'Saving...', 'file-explorer' ),
 			'Search' => __( 'Search', 'file-explorer' ),
@@ -145,6 +150,7 @@ final class UiStrings
 			'Selected' => __( 'Selected', 'file-explorer' ),
 			'Site root' => __( 'Site root', 'file-explorer' ),
 			'Size' => __( 'Size', 'file-explorer' ),
+			'Someone else changed this file after you opened it. Replace their version with yours?' => __( 'Someone else changed this file after you opened it. Replace their version with yours?', 'file-explorer' ),
 			'Something went wrong' => __( 'Something went wrong', 'file-explorer' ),
 			'Sort' => __( 'Sort', 'file-explorer' ),
 			'Sort By' => __( 'Sort By', 'file-explorer' ),
@@ -155,9 +161,12 @@ final class UiStrings
 			'Text' => __( 'Text', 'file-explorer' ),
 			'Text File' => __( 'Text File', 'file-explorer' ),
 			'The explorer failed to load. Please try again.' => __( 'The explorer failed to load. Please try again.', 'file-explorer' ),
+			'The file has changed' => __( 'The file has changed', 'file-explorer' ),
 			/* translators: %d: HTTP status code */
 			'The server could not answer (HTTP %d).' => __( 'The server could not answer (HTTP %d).', 'file-explorer' ),
 			'The server sent an invalid response.' => __( 'The server sent an invalid response.', 'file-explorer' ),
+			/* translators: %s: new name of a file or directory */
+			'The name was changed to "%s".' => __( 'The name was changed to "%s".', 'file-explorer' ),
 			'This file is empty.' => __( 'This file is empty.', 'file-explorer' ),
 			'This folder is empty. Drop files here or right-click to create something.' => __( 'This folder is empty. Drop files here or right-click to create something.', 'file-explorer' ),
 			/* translators: %d: number of items */
@@ -171,8 +180,12 @@ final class UiStrings
 			'Upload' => __( 'Upload', 'file-explorer' ),
 			'Upload complete.' => __( 'Upload complete.', 'file-explorer' ),
 			'Upload Files' => __( 'Upload Files', 'file-explorer' ),
+			/* translators: 1: number of the current file, 2: number of files */
+			'Uploading %1$d of %2$d...' => __( 'Uploading %1$d of %2$d...', 'file-explorer' ),
 			'Video' => __( 'Video', 'file-explorer' ),
 			'View Subfolders' => __( 'View Subfolders', 'file-explorer' ),
+			'Your browser can\'t show this file.' => __( 'Your browser can\'t show this file.', 'file-explorer' ),
+			'Your changes to this file have not been saved.' => __( 'Your changes to this file have not been saved.', 'file-explorer' ),
 			'Your session has expired. Reload the page to sign in again.' => __( 'Your session has expired. Reload the page to sign in again.', 'file-explorer' ),
 		];
 	}

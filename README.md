@@ -27,7 +27,7 @@ Browse, preview, edit, rename, copy, move, delete, chmod, upload and download fi
 
 1. Put the plugin in `wp-content/plugins/file-explorer/` by unzipping a release or cloning the repo.
 2. If you cloned it, run `composer install --no-dev` in that directory, then `pnpm install` and `pnpm build` in its `ui/` directory. `vendor/` and `build/` aren't committed: the plugin won't load without the first, and has no admin UI without the second.
-3. Activate **File Manager | File Explorer** under *Plugins*.
+3. Activate **File Manager | File Explorer** under *Plugins*. On multisite, do it in the *network* admin: it can only be activated for the whole network, because all sites share the same files.
 4. Open **File Explorer** in the admin menu. To call the API from outside, create an [Application Password](#authentication) for that user.
 
 ### Make your first call
@@ -107,7 +107,7 @@ These are rejected:
 
 ### Booleans
 
-Boolean parameters (`recursive`, `overwrite`, `include_hidden`, `force`) accept `true`, `false`, `1` or `0`. They all default to `false`.
+Boolean parameters (`recursive`, `overwrite`, `include_hidden`, `force`, `inline`) accept `true`, `false`, `1` or `0`. They all default to `false`.
 
 ### Authentication
 
@@ -164,7 +164,7 @@ Every endpoint answers with the same envelope (except a successful [download](#d
 | 400    | Invalid input                                                                              |
 | 403    | Refused: sandbox, protected path, blocked type, or `DISALLOW_FILE_MODS`                    |
 | 404    | Not found                                                                                  |
-| 409    | Conflict (e.g. the target exists)                                                          |
+| 409    | Conflict (e.g. the target exists, or a file changed since you read it)                     |
 | 413    | A limit was exceeded                                                                       |
 | 416    | Download range outside the file                                                            |
 | 422    | Unusable input (e.g. symlinks in a directory to copy, a corrupt zip, a binary file as text) |
@@ -369,7 +369,7 @@ GET /wp-json/file-explorer/v1/files/content?path=...
 
 - Only UTF-8 text without NUL characters (422 otherwise), up to 2 MiB (413). Change the limit with `file_explorer_max_text_bytes`. [Download](#download) has neither restriction.
 - [Files that usually hold secrets](#protected-paths-403) get a 403.
-- **Returns** `name`, `wppath`, `size`, `lastmodunix`, `content` and `editable`. `editable` tells whether you may [save](#save-text-file) the file: it's `false` for protected paths, blocked types such as PHP, read-only files and users who can't write.
+- **Returns** `name`, `wppath`, `size`, `lastmodunix`, `content` and `editable`. `editable` tells whether you may [save](#save-text-file) the file: it's `false` for protected paths, blocked types such as PHP, read-only files or directories, and users who can't write.
 
 ```json
 {
@@ -407,11 +407,13 @@ POST /wp-json/file-explorer/v1/files/content
 PUT /wp-json/file-explorer/v1/files/content
 ```
 
-| Body param | Required | Example                 |
-| ---------- | :------: | ----------------------- |
-| `path`     | ✅       | `/wp-content/notes.txt` |
-| `content`  | ✅       | `Hello again`           |
+| Body param    | Required | Example                 |
+| ------------- | :------: | ----------------------- |
+| `path`        | ✅       | `/wp-content/notes.txt` |
+| `content`     | ✅       | `Hello again`           |
+| `lastmodunix` |          | `1703097600`            |
 
+- Send the `lastmodunix` you got when [reading](#read-text-file) to protect changes made by others: if the file was modified since, nothing is saved and you get a 409. Without it, the file is always replaced.
 - Replaces the whole contents of an existing file (404 if there is none). `content` has the same rules as when [creating](#create-text-file).
 - The old contents are only replaced once the new ones were written completely, and the permissions are kept.
 - Needs the `delete` capability as well as `write`. A file that isn't writable gets a 500.

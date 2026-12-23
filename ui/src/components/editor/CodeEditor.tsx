@@ -38,8 +38,10 @@ import { tags as t } from "@lezer/highlight";
 import { onSettled } from "solid-js";
 
 export interface CodeEditorHandle {
-	/** Current document, joined with the file's original line separator. */
-	getValue: () => string;
+	/** Whether there are changes since the file was opened or last saved. */
+	isDirty: () => boolean;
+	/** The current contents, and what to call once these are saved. */
+	snapshot: () => { content: string; markSaved: () => void };
 }
 
 interface CodeEditorProps {
@@ -164,7 +166,7 @@ const highlightStyle = HighlightStyle.define([
  * files with mixed endings are normalized to "\n".
  */
 const detectLineSeparator = (text: string) =>
-	text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? "\r\n" : undefined;
+	text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
 
 export default function CodeEditor(props: CodeEditorProps) {
 	let host!: HTMLDivElement;
@@ -178,7 +180,6 @@ export default function CodeEditor(props: CodeEditorProps) {
 			state: EditorState.create({
 				doc: props.initialValue,
 				extensions: [
-					lineSeparator ? EditorState.lineSeparator.of(lineSeparator) : [],
 					lineNumbers(),
 					highlightActiveLineGutter(),
 					foldGutter(),
@@ -219,8 +220,18 @@ export default function CodeEditor(props: CodeEditorProps) {
 			}),
 		});
 
-		// `sliceDoc` joins with the configured line separator; `doc.toString()` always uses "\n".
-		props.ref?.({ getValue: () => view.state.sliceDoc() });
+		// The separator isn't an editor setting, as pasted text would then only be split at "\r\n".
+		let saved = view.state.doc;
+		props.ref?.({
+			isDirty: () => !view.state.doc.eq(saved),
+			snapshot: () => {
+				const { doc } = view.state;
+				return {
+					content: doc.sliceString(0, doc.length, lineSeparator),
+					markSaved: () => (saved = doc),
+				};
+			},
+		});
 		view.focus();
 
 		// Each language lives in its own chunk; fetch only the one this file needs.

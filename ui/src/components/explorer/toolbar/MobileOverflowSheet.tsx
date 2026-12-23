@@ -38,7 +38,7 @@ interface MobileOverflowSheetProps {
 	onToggleSelectMode: () => void;
 	viewMode: ViewMode;
 	onViewModeChange: (mode: ViewMode) => void;
-	sortField: SortField;
+	sortField: SortField | null;
 	sortOrder: SortOrder;
 	onSortChange: (field: SortField) => void;
 	onOrderChange: (order: SortOrder) => void;

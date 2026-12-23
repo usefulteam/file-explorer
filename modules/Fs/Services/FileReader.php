@@ -46,6 +46,11 @@ final readonly class FileReader
 
 		$max = self::maxTextBytes();
 
+		clearstatcache( true, $file );
+
+		// Before reading: if the file changes meanwhile, saving with this time is refused.
+		$mtime = @filemtime( $file );
+
 		// One byte more than allowed is enough to notice a file that is too large.
 		$content = @file_get_contents( $file, length: $max + 1 );
 
@@ -64,8 +69,6 @@ final readonly class FileReader
 				data: ['status' => 422]
 			);
 		}
-
-		$mtime = @filemtime( $file );
 
 		return new FileContentData(
 			name: basename( $file ),
@@ -164,11 +167,30 @@ final readonly class FileReader
 	 */
 	private function isEditable( string $file ): bool
 	{
-		return Capabilities::check( Capabilities::WRITE ) === true
+		$target = self::realFile( $file );
+
+		return $target !== false
+			&& Capabilities::check( Capabilities::WRITE ) === true
 			&& Capabilities::check( Capabilities::DELETE ) === true
 			&& $this->policy->checkModify( $file ) === true
 			&& $this->policy->checkCreate( $file ) === true
-			&& $this->wpfs->is_writable( $file );
+			&& $this->policy->checkCreate( $target ) === true
+			&& $this->wpfs->is_writable( $target )
+			// Saving creates a new file next to it.
+			&& $this->wpfs->is_writable( dirname( $target ) );
+	}
+
+	/**
+	 * The file that a path really leads to: symlinks are followed and Windows short names (8.3)
+	 * expanded, so its name has the true extension.
+	 *
+	 * @param string $file Resolved absolute path of an existing file.
+	 */
+	public static function realFile( string $file ): string|false
+	{
+		$real = realpath( $file );
+
+		return $real === false ? false : wp_normalize_path( $real );
 	}
 
 	/**
@@ -193,7 +215,8 @@ final readonly class FileReader
 		 */
 		$max = apply_filters( 'file_explorer_max_text_bytes', self::DEFAULT_MAX_TEXT_BYTES );
 
-		return is_numeric( $max ) && (int) $max > 0 ? (int) $max : self::DEFAULT_MAX_TEXT_BYTES;
+		// `readText()` adds 1, which must not overflow.
+		return is_numeric( $max ) && (int) $max > 0 ? min( (int) $max, PHP_INT_MAX - 1 ) : self::DEFAULT_MAX_TEXT_BYTES;
 	}
 
 	/**

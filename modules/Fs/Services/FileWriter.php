@@ -80,14 +80,17 @@ final readonly class FileWriter
 	 *
 	 * Like every replacement, this needs the delete capability as well as write.
 	 *
-	 * @param string $path    WP-relative path of the file.
-	 * @param string $content New contents, possibly empty.
+	 * @param string   $path        WP-relative path of the file.
+	 * @param string   $content     New contents, possibly empty.
+	 * @param int|null $lastModUnix Only save if the file was last modified at this time, so that a
+	 *                              change made since it was read isn't lost. Null to save anyway.
 	 *
 	 * @return string|WP_Error Absolute path; or 400 `path_required` / `not_a_file` / `checkContent()`
 	 *                         errors, 403 (authorisation, sandbox, `protected_path`,
-	 *                         `blocked_file_type`), 404 `not_found` or 500 `save_failed`.
+	 *                         `blocked_file_type`), 404 `not_found`, 409 `file_changed` or
+	 *                         500 `save_failed`.
 	 */
-	public function saveText( string $path, string $content ): string|WP_Error
+	public function saveText( string $path, string $content, ?int $lastModUnix = null ): string|WP_Error
 	{
 		$file = $this->resolveWritable( $path );
 
@@ -120,13 +123,27 @@ final readonly class FileWriter
 			);
 		}
 
-		$denied = $this->checkContent( $content );
+		// The file that is really written: `$file` may be a symlink or a Windows short name (8.3).
+		$target = FileReader::realFile( $file );
 
-		if ( $denied instanceof WP_Error ) {
+		$denied = PathPolicy::firstError(
+			$target === false ? true : $this->policy->checkCreate( $target ),
+			$this->checkContent( $content ),
+		);
+
+		if ( $denied !== null ) {
 			return $denied;
 		}
 
-		$target = is_link( $file ) ? realpath( $file ) : $file;
+		clearstatcache( true, $file );
+
+		if ( $lastModUnix !== null && @filemtime( $file ) !== $lastModUnix ) {
+			return new WP_Error(
+				code: 'file_changed',
+				message: __( 'The file was changed by someone else since you opened it.', 'file-explorer' ),
+				data: ['status' => 409]
+			);
+		}
 
 		// The read-only flag is respected, although replacing the file would get around it.
 		if ( $target === false || ! $this->wpfs->is_writable( $target ) || ! $this->replace( $target, $content ) ) {
@@ -143,11 +160,20 @@ final readonly class FileWriter
 	/**
 	 * Resolve the path of an item to create: it must not exist, and its parent must.
 	 *
-	 * @return string|WP_Error Absolute path; or `resolveWritable()` errors, 404 `destination_not_found`
-	 *                         or 409 `target_exists`.
+	 * @return string|WP_Error Absolute path; or `resolveWritable()` errors, 400 `invalid_name`, 404
+	 *                         `destination_not_found` or 409 `target_exists`.
 	 */
 	private function resolveNew( string $path ): string|WP_Error
 	{
+		// On Windows, `a.txt:b` is a hidden stream of `a.txt` instead of a file.
+		if ( PHP_OS_FAMILY === 'Windows' && str_contains( $path, ':' ) ) {
+			return new WP_Error(
+				code: 'invalid_name',
+				message: __( 'The name contains a character that is not allowed.', 'file-explorer' ),
+				data: ['status' => 400]
+			);
+		}
+
 		$item = $this->resolveWritable( $path );
 
 		if ( $item instanceof WP_Error ) {
@@ -262,6 +288,9 @@ final readonly class FileWriter
 			return false;
 		}
 
+		// Before writing, so that the contents of a private file are never readable by others.
+		$this->wpfs->chmod( $file, $mode );
+
 		$written = @fwrite( $handle, $content );
 		$closed  = fclose( $handle );
 
@@ -270,8 +299,6 @@ final readonly class FileWriter
 
 			return false;
 		}
-
-		$this->wpfs->chmod( $file, $mode );
 
 		return true;
 	}

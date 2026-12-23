@@ -1,6 +1,7 @@
 import { ChevronRight, RefreshCw } from "@lucide/solid";
 import { createSignal, For, Show } from "solid-js";
 import { fileService } from "~/services/file-service";
+import { notifyError } from "~/services/notify";
 import type { Breadcrumb, FileSystemItem } from "~/types/explorer";
 import { focusOnMount } from "~/utils/dom";
 import FileName from "../FileName";
@@ -27,7 +28,10 @@ function BreadcrumbItem(props: {
 	);
 	const isOpen = () => menu() !== null;
 	const close = () => setMenu(null);
-	const [subFolders, setSubFolders] = createSignal<FileSystemItem[]>([]);
+	/** Null while loading. */
+	const [subFolders, setSubFolders] = createSignal<FileSystemItem[] | null>(
+		null,
+	);
 
 	const handleToggle = async (
 		e: MouseEvent & { currentTarget: HTMLButtonElement },
@@ -39,9 +43,13 @@ function BreadcrumbItem(props: {
 			left: Math.max(8, Math.min(left, window.innerWidth - MENU_MAX_WIDTH - 8)),
 			top: bottom + 6,
 		});
-		setSubFolders(
-			await fileService.getFolderChildren(props.crumb.id).catch(() => []),
-		);
+		setSubFolders(null);
+		try {
+			setSubFolders(await fileService.getFolderChildren(props.crumb.id));
+		} catch (error) {
+			notifyError(error);
+			close();
+		}
 	};
 
 	return (
@@ -85,10 +93,10 @@ function BreadcrumbItem(props: {
 						{__("Subfolders")}
 					</div>
 					<For
-						each={subFolders()}
+						each={subFolders() ?? []}
 						fallback={
 							<div class="px-3 py-2 text-[11px] text-secondary italic">
-								{__("No subfolders")}
+								{subFolders() ? __("No subfolders") : __("Loading...")}
 							</div>
 						}
 					>
@@ -131,6 +139,7 @@ export default function PathBreadcrumbs(props: PathBreadcrumbsProps) {
 	};
 
 	const handleKeyDown = async (e: KeyboardEvent) => {
+		if (e.isComposing) return;
 		if (e.key === "Enter") {
 			if (await props.onNavigateToPath(editValue())) stopEdit();
 			else setHasError(true);
@@ -197,6 +206,7 @@ export default function PathBreadcrumbs(props: PathBreadcrumbsProps) {
 						onBlur={stopEdit}
 						class="flex-1 border-none bg-transparent text-xs text-primary outline-none sm:text-sm"
 						placeholder={__("Type path and press Enter...")}
+						aria-label={__("Location")}
 					/>
 					<Show when={hasError()}>
 						<span class="ml-1.5 shrink-0 animate-in text-[10px] font-semibold text-red-500 fade-in">

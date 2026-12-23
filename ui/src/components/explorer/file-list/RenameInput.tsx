@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { __ } from "~/services/i18n";
 
 interface RenameInputProps {
 	initialValue: string;
@@ -45,10 +46,13 @@ export default function RenameInput(props: RenameInputProps) {
 			type="text"
 			value={value()}
 			title={value()}
+			aria-label={__("Rename")}
 			spellcheck="false"
 			onInput={(e) => setValue(e.currentTarget.value)}
 			onKeyDown={(e) => {
 				e.stopPropagation();
+				// Enter and Escape also control the input of e.g. Japanese characters.
+				if (e.isComposing) return;
 				if (e.key === "Enter") finish(true);
 				else if (e.key === "Escape") finish(false);
 			}}

@@ -5,7 +5,7 @@ import ToolbarButton from "./ToolbarButton";
 import { __ } from "~/services/i18n";
 
 interface SortDropdownProps {
-	sortField: SortField;
+	sortField: SortField | null;
 	sortOrder: SortOrder;
 	onSortChange: (field: SortField) => void;
 	onOrderChange: (order: SortOrder) => void;

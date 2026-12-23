@@ -1,72 +1,60 @@
 import { ChevronRight, Folder } from "@lucide/solid";
-import { createSignal, For, Match, Show, Switch } from "solid-js";
-import type { SelectFn } from "~/primitives/create-selection";
-import { fileService } from "~/services/file-service";
-import { notifyError } from "~/services/notify";
-import type { FileSystemItem, SelectMode } from "~/types/explorer";
+import { For, Match, Show, Switch } from "solid-js";
+import type { FolderTree } from "~/primitives/create-folder-tree";
+import type { FileSystemItem } from "~/types/explorer";
 import FileName from "../FileName";
 import { __ } from "~/services/i18n";
 
 interface FileTreeItemProps {
+	tree: FolderTree;
 	item: FileSystemItem;
 	level: number;
 	currentPathId: string;
-	selectedIds: string[];
 	pathIds: string[];
 	onNavigate: (id: string) => void;
-	onSelect: SelectFn;
 	onContextMenu: (item: FileSystemItem, x: number, y: number) => void;
 	filterQuery: string;
 }
 
 export default function FileTreeItem(props: FileTreeItemProps) {
-	const [isExpanded, setIsExpanded] = createSignal(false);
-	const [children, setChildren] = createSignal<FileSystemItem[]>([]);
-	const [isLoading, setIsLoading] = createSignal(false);
-	const [hasLoaded, setHasLoaded] = createSignal(false);
+	const children = () => props.tree.childrenOf(props.item.id) ?? [];
+	const isLoading = () => props.tree.isLoading(props.item.id);
 
 	const isActive = () => props.currentPathId === props.item.id;
-	const isSelected = () => props.selectedIds.includes(props.item.id);
 	const isParentOfActive = () =>
 		props.pathIds.includes(props.item.id) && !isActive();
 
-	const matchesFilter = () =>
-		!props.filterQuery ||
-		props.item.name.toLowerCase().includes(props.filterQuery.toLowerCase());
+	const matches = (item: FileSystemItem) =>
+		item.name.toLowerCase().includes(props.filterQuery.trim().toLowerCase());
 
-	const loadSubfolders = async () => {
-		if (hasLoaded() || isLoading()) return;
-		setIsLoading(true);
-		try {
-			setChildren(await fileService.getFolderChildren(props.item.id));
-			setHasLoaded(true);
-		} catch (error) {
-			notifyError(error);
-		} finally {
-			setIsLoading(false);
-		}
-	};
+	/** Whether a folder below this one matches, as far as they are loaded. */
+	const matchesInside = (id: string): boolean =>
+		(props.tree.childrenOf(id) ?? []).some(
+			(child) => matches(child) || matchesInside(child.id),
+		);
+
+	const isFiltering = () => props.filterQuery.trim() !== "";
+	const isExpanded = () =>
+		props.tree.isExpanded(props.item.id) ||
+		(isFiltering() && matchesInside(props.item.id));
+	const isShown = () =>
+		!isFiltering() ||
+		props.level === 0 ||
+		props.pathIds.includes(props.item.id) ||
+		matches(props.item) ||
+		matchesInside(props.item.id);
+
+	const setIsExpanded = (value: boolean) =>
+		props.tree.setIsExpanded(props.item.id, value);
 
 	const navigateHere = () => {
 		props.onNavigate(props.item.id);
-		void loadSubfolders();
+		props.tree.open(props.item.id);
 	};
 
 	const handleToggle = (e: MouseEvent) => {
 		e.stopPropagation();
-		const next = !isExpanded();
-		setIsExpanded(next);
-		if (next) void loadSubfolders();
-	};
-
-	const handleClick = (e: MouseEvent) => {
-		const mode: SelectMode = e.shiftKey
-			? "range"
-			: e.ctrlKey || e.metaKey
-				? "toggle"
-				: "set";
-		if (mode === "set") navigateHere();
-		else props.onSelect(props.item.id, mode);
+		setIsExpanded(!isExpanded());
 	};
 
 	const handleKeyDown = (e: KeyboardEvent) => {
@@ -76,7 +64,6 @@ export default function FileTreeItem(props: FileTreeItemProps) {
 		} else if (e.key === "ArrowRight" && !isExpanded()) {
 			e.preventDefault();
 			setIsExpanded(true);
-			void loadSubfolders();
 		} else if (e.key === "ArrowLeft" && isExpanded()) {
 			e.preventDefault();
 			setIsExpanded(false);
@@ -86,15 +73,13 @@ export default function FileTreeItem(props: FileTreeItemProps) {
 	const rowClass = () =>
 		isActive()
 			? "bg-item-selected text-accent font-semibold"
-			: isSelected()
-				? "bg-accent/10 border-accent/20 border-l-2"
-				: "hover:bg-item-hover text-primary";
+			: "hover:bg-item-hover text-primary";
 
 	return (
-		<Show when={!props.filterQuery || matchesFilter() || isParentOfActive()}>
+		<Show when={isShown()}>
 			<div data-component="FileTreeItem" class="flex flex-col">
 				<div
-					onClick={handleClick}
+					onClick={navigateHere}
 					onContextMenu={(e) => {
 						e.preventDefault();
 						e.stopPropagation();
@@ -149,16 +134,15 @@ export default function FileTreeItem(props: FileTreeItemProps) {
 						<div class="flex flex-col">
 							<Switch>
 								<Match when={children().length > 0}>
-									<For each={children()}>
+									<For each={children()} keyed={(child) => child.id}>
 										{(child) => (
 											<FileTreeItem
-												item={child}
+												tree={props.tree}
+												item={child()}
 												level={props.level + 1}
 												currentPathId={props.currentPathId}
-												selectedIds={props.selectedIds}
 												pathIds={props.pathIds}
 												onNavigate={props.onNavigate}
-												onSelect={props.onSelect}
 												onContextMenu={props.onContextMenu}
 												filterQuery={props.filterQuery}
 											/>

@@ -32,6 +32,8 @@ export interface TextFileContent {
 	content: string;
 	/** Whether the current user may save this file. */
 	editable: boolean;
+	/** When it was last modified (Unix time). */
+	lastmodunix: number | null;
 }
 
 export interface Breadcrumb {

@@ -67,6 +67,8 @@ const PRE = { "white-space": "pre" } as const;
 export default function FileName(props: {
 	name: string;
 	query?: string;
+	/** Tooltip, instead of the full name. */
+	title?: string;
 	wrap?: boolean;
 	class?: string;
 }) {
@@ -81,7 +83,7 @@ export default function FileName(props: {
 			fallback={
 				<span
 					data-component="FileName"
-					title={props.name}
+					title={props.title ?? props.name}
 					class={`line-clamp-2 wrap-anywhere ${props.class ?? ""}`}
 				>
 					<Segments segments={highlightSegments(props.name, props.query)} />
@@ -90,7 +92,7 @@ export default function FileName(props: {
 		>
 			<span
 				data-component="FileName"
-				title={props.name}
+				title={props.title ?? props.name}
 				class={`flex min-w-0 overflow-hidden ${props.class ?? ""}`}
 			>
 				<span class="min-w-0 overflow-hidden text-ellipsis" style={PRE}>

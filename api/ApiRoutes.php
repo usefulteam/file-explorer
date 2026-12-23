@@ -176,8 +176,15 @@ final readonly class ApiRoutes
 				'callback'            => [ $fs_controller, 'saveContent' ],
 				'permission_callback' => $this->permission( Capabilities::WRITE ),
 				'args'                => [
-					'path'    => $this->pathArg( __( 'Path (relative to WP root dir) of the existing text file to save.', 'file-explorer' ) ),
-					'content' => $this->contentArg( __( 'The new contents, replacing the old ones.', 'file-explorer' ), required: true ),
+					'path'        => $this->pathArg( __( 'Path (relative to WP root dir) of the existing text file to save.', 'file-explorer' ) ),
+					'content'     => $this->contentArg( __( 'The new contents, replacing the old ones.', 'file-explorer' ), required: true ),
+					'lastmodunix' => [
+						'description'       => __( 'The lastmodunix of the file when it was read. If it was modified since, nothing is saved and the answer is 409 file_changed. Without it, the file is always replaced.', 'file-explorer' ),
+						'type'              => 'integer',
+						'required'          => false,
+						'validate_callback' => 'rest_validate_request_arg',
+						'sanitize_callback' => 'absint',
+					],
 				],
 			],
 		] );

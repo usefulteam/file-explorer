@@ -28,6 +28,7 @@ export default function SearchBar(props: SearchBarProps) {
 						value={props.query}
 						onInput={(e) => props.onSearch(e.currentTarget.value)}
 						placeholder={__("Search current folder...")}
+						aria-label={__("Search current folder...")}
 						class="h-full flex-1 bg-transparent text-xs text-primary outline-none sm:text-sm"
 					/>
 					<button
@@ -57,6 +58,7 @@ export default function SearchBar(props: SearchBarProps) {
 				<input
 					type="text"
 					placeholder={__("Search folder")}
+					aria-label={__("Search folder")}
 					value={props.query}
 					onInput={(e) => props.onSearch(e.currentTarget.value)}
 					class="w-full border-none bg-transparent text-xs text-primary outline-none placeholder:text-secondary"

@@ -14,6 +14,7 @@ declare( strict_types=1 );
  * License URI: https://choosealicense.com/licenses/gpl-3.0/
  * Requires PHP: 8.4
  * Requires at least: 6.8
+ * Network: true
  */
 
 defined( 'ABSPATH' ) || exit;

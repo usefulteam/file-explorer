@@ -35,6 +35,10 @@ export default function FileItem(props: FileItemProps) {
 		if (longPressTimer) clearTimeout(longPressTimer);
 		longPressTimer = null;
 	};
+	const cancelTouch = () => {
+		clearLongPress();
+		touchStart = null;
+	};
 	onCleanup(clearLongPress);
 
 	const handleContextMenu = (e: MouseEvent) => {
@@ -101,7 +105,8 @@ export default function FileItem(props: FileItemProps) {
 			Math.abs(touch.clientX - touchStart.x) > TOUCH_SLOP_PX ||
 			Math.abs(touch.clientY - touchStart.y) > TOUCH_SLOP_PX
 		)
-			clearLongPress();
+			// Scrolling, not a tap.
+			cancelTouch();
 	};
 
 	const handleTouchEnd = (e: TouchEvent) => {
@@ -155,7 +160,9 @@ export default function FileItem(props: FileItemProps) {
 		<div
 			data-component="FileItem"
 			data-item-id={props.item.id}
-			title={props.item.name}
+			role="option"
+			aria-selected={props.isSelected ? "true" : "false"}
+			title={props.item.id}
 			onClick={handleClick}
 			onDblClick={(e) => {
 				e.stopPropagation();
@@ -165,6 +172,7 @@ export default function FileItem(props: FileItemProps) {
 			onTouchStart={handleTouchStart}
 			onTouchMove={handleTouchMove}
 			onTouchEnd={handleTouchEnd}
+			onTouchCancel={cancelTouch}
 			onPointerDown={handlePointerDown}
 			class={stateClass()}
 		>

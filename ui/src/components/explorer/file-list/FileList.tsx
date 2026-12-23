@@ -1,6 +1,7 @@
 import { CloudUpload } from "@lucide/solid";
-import { createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { createDragAndDrop } from "~/primitives/create-drag-and-drop";
+import { hasFiles } from "~/primitives/create-drop-guard";
 import { createSelectionBox } from "~/primitives/create-selection-box";
 import type { SelectFn } from "~/primitives/create-selection";
 import {
@@ -23,7 +24,8 @@ import { __ } from "~/services/i18n";
 export interface FileListProps {
 	items: FileSystemItem[];
 	viewMode: ViewMode;
-	sortField: SortField;
+	/** Null if the items are in an order of their own. */
+	sortField: SortField | null;
 	sortOrder: SortOrder;
 	onSortChange: (field: SortField) => void;
 	selectedIds: string[];
@@ -31,7 +33,15 @@ export interface FileListProps {
 	onSelect: SelectFn;
 	onOpen: (item: FileSystemItem) => void;
 	onContextMenu: (id: string | null, x: number, y: number) => void;
-	isLoading: boolean;
+	/** The folder is being opened: nothing to show yet. */
+	isOpening: boolean;
+	/** The shown items are being changed or loaded again. */
+	isBusy: boolean;
+	/** What a long operation is doing. */
+	progress: string | null;
+	/** Why the folder could not be loaded. */
+	error: string | null;
+	onRetry: () => void;
 	renamingId: string | null;
 	onRename: (id: string, newName: string) => void;
 	onRenameCancel: () => void;
@@ -83,17 +93,39 @@ export default function FileList(props: FileListProps) {
 		props.onContextMenu(null, e.clientX, e.clientY);
 	};
 
+	const selected = createMemo(() => new Set(props.selectedIds));
+	const cutIds = createMemo(() => new Set(props.cutItemIds));
+
 	const isGrid = () => props.viewMode === "grid";
 
 	return (
 		<Show
-			when={!props.isLoading}
+			when={!props.isOpening && !props.error}
 			fallback={
 				<div
 					data-component="FileList"
-					class="flex flex-1 items-center justify-center bg-main"
+					class="flex flex-1 flex-col items-center justify-center gap-4 bg-main p-8 text-center text-sm text-secondary"
 				>
-					<div class="h-8 w-8 animate-spin rounded-full border-[3px] border-accent/20 border-t-accent" />
+					<Show
+						when={!props.isOpening}
+						fallback={
+							<>
+								<div class="h-8 w-8 animate-spin rounded-full border-[3px] border-accent/20 border-t-accent" />
+								<p role="status">{props.progress}</p>
+							</>
+						}
+					>
+						<p role="alert" class="max-w-sm">
+							{props.error}
+						</p>
+						<button
+							type="button"
+							onClick={() => props.onRetry()}
+							class="min-h-9 rounded-lg bg-accent px-4 text-xs font-medium text-accent-text hover:bg-accent-hover"
+						>
+							{__("Try again")}
+						</button>
+					</Show>
 				</div>
 			}
 		>
@@ -102,7 +134,7 @@ export default function FileList(props: FileListProps) {
 				class="relative flex h-full flex-1 flex-col overflow-hidden bg-main outline-none select-none"
 				onDragOver={(e) => {
 					e.preventDefault();
-					if (props.canUpload) setIsDraggingOver(true);
+					if (props.canUpload && hasFiles(e)) setIsDraggingOver(true);
 				}}
 				onDragLeave={(e) => {
 					if (!e.currentTarget.contains(e.relatedTarget as Node | null))
@@ -123,6 +155,18 @@ export default function FileList(props: FileListProps) {
 							<span class="text-xl font-bold">{__("Drop here to upload")}</span>
 						</div>
 					</div>
+				</Show>
+
+				<Show when={props.isBusy}>
+					<div class="absolute inset-x-0 top-0 z-30 h-0.5 animate-pulse bg-accent" />
+				</Show>
+				<Show when={props.progress}>
+					<p
+						role="status"
+						class="absolute bottom-4 left-1/2 z-30 -translate-x-1/2 rounded-full border border-base-border bg-main px-4 py-2 text-xs font-medium text-primary shadow-xl"
+					>
+						{props.progress}
+					</p>
 				</Show>
 
 				<Show
@@ -160,7 +204,9 @@ export default function FileList(props: FileListProps) {
 						ref={containerRef}
 						onPointerDown={handlePointerDown}
 						onContextMenu={openBackgroundMenu}
-						class="relative flex-1 touch-pan-y custom-scrollbar content-start overflow-y-auto outline-none"
+						class={`relative flex-1 touch-pan-y custom-scrollbar content-start overflow-y-auto outline-none ${
+							props.viewMode === "details" ? "[scrollbar-gutter:stable]" : ""
+						}`}
 					>
 						<Show when={selectionBox()}>
 							{(box) => (
@@ -181,16 +227,26 @@ export default function FileList(props: FileListProps) {
 								position={dragState.cursorPos}
 							/>
 						</Show>
-						<div class={CONTAINER_CLASS[props.viewMode]}>
-							<For each={props.items}>
+						<div
+							role="listbox"
+							aria-multiselectable="true"
+							aria-busy={props.isBusy ? "true" : "false"}
+							class={`${CONTAINER_CLASS[props.viewMode]} ${
+								// The delay keeps short reloads from flickering.
+								props.isBusy
+									? "pointer-events-none opacity-60 transition-opacity delay-300"
+									: ""
+							}`}
+						>
+							<For each={props.items} keyed={(item) => item.id}>
 								{(item) => (
 									<FileItem
-										item={item}
-										isSelected={props.selectedIds.includes(item.id)}
-										isFocused={props.lastFocusedId === item.id}
+										item={item()}
+										isSelected={selected().has(item().id)}
+										isFocused={props.lastFocusedId === item().id}
 										isSelectMode={props.isSelectMode}
-										isCut={props.cutItemIds.includes(item.id)}
-										isDropTarget={dragState.dropTargetId === item.id}
+										isCut={cutIds().has(item().id)}
+										isDropTarget={dragState.dropTargetId === item().id}
 										class={ITEM_CLASS[props.viewMode]}
 										onSelect={props.onSelect}
 										onOpen={props.onOpen}
@@ -207,16 +263,17 @@ export default function FileList(props: FileListProps) {
 											}
 										>
 											<FileIcon
-												type={item.type}
+												type={item().type}
 												class={isGrid() ? "h-10 w-10" : "h-4 w-4"}
 											/>
 										</div>
 										<div class="min-w-0 flex-1">
 											<Show
-												when={props.renamingId === item.id}
+												when={props.renamingId === item().id}
 												fallback={
 													<FileName
-														name={item.name}
+														name={item().name}
+														title={item().id}
 														query={props.searchQuery}
 														wrap={isGrid()}
 														class={`font-medium text-primary ${
@@ -228,9 +285,9 @@ export default function FileList(props: FileListProps) {
 												}
 											>
 												<RenameInput
-													initialValue={item.name}
-													selectStem={item.type !== FileType.FOLDER}
-													onCommit={(value) => props.onRename(item.id, value)}
+													initialValue={item().name}
+													selectStem={item().type !== FileType.FOLDER}
+													onCommit={(value) => props.onRename(item().id, value)}
 													onCancel={props.onRenameCancel}
 													class="w-full"
 												/>
@@ -238,13 +295,13 @@ export default function FileList(props: FileListProps) {
 										</div>
 										<Show when={props.viewMode === "details"}>
 											<div class="hidden truncate font-mono text-[11px] text-secondary tabular-nums md:block">
-												{formatDateShort(item.updatedAt)}
+												{formatDateShort(item().updatedAt)}
 											</div>
 											<div class="hidden truncate text-[11px] text-secondary sm:block">
-												{typeLabel(item.type)}
+												{typeLabel(item().type)}
 											</div>
 											<div class="hidden text-right font-mono text-[11px] text-secondary tabular-nums sm:block">
-												{formatSize(item.size)}
+												{formatSize(item().size)}
 											</div>
 										</Show>
 									</FileItem>

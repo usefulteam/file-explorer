@@ -1406,12 +1406,13 @@ final class FileSystemService
 	/**
 	 * Replace the contents of a text file. See `FileWriter::saveText()` for the rules.
 	 *
-	 * @param string $path    WP-relative path of the file.
-	 * @param string $content New contents, possibly empty.
+	 * @param string   $path        WP-relative path of the file.
+	 * @param string   $content     New contents, possibly empty.
+	 * @param int|null $lastModUnix Only save if the file was last modified at this time.
 	 */
-	public function saveText( string $path, string $content ): FsItemData|WP_Error
+	public function saveText( string $path, string $content, ?int $lastModUnix = null ): FsItemData|WP_Error
 	{
-		return $this->describeWritten( $this->fileWriter()->saveText( $path, $content ) );
+		return $this->describeWritten( $this->fileWriter()->saveText( $path, $content, $lastModUnix ) );
 	}
 
 	private function fileWriter(): FileWriter

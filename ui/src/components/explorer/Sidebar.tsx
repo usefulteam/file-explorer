@@ -1,7 +1,7 @@
 import type { LucideIcon } from "@lucide/solid";
 import { ArrowLeft, Clock, House, Search, Star, X } from "@lucide/solid";
 import { createSignal, dynamicComponent, For, Show } from "solid-js";
-import type { SelectFn } from "~/primitives/create-selection";
+import type { FolderTree } from "~/primitives/create-folder-tree";
 import { config } from "~/services/config";
 import { fileService, folderItem } from "~/services/file-service";
 import { RECENT_ID, ROOT_ID, type FileSystemItem } from "~/types/explorer";
@@ -9,11 +9,10 @@ import FileTreeItem from "./sidebar/FileTreeItem";
 import { __ } from "~/services/i18n";
 
 interface SidebarProps {
+	tree: FolderTree;
 	currentPathId: string;
 	pathIds: string[];
-	selectedIds: string[];
 	onNavigate: (id: string) => void;
-	onSelect: SelectFn;
 	isOpenMobile: boolean;
 	onCloseMobile: () => void;
 	onContextMenu: (item: FileSystemItem, x: number, y: number) => void;
@@ -114,6 +113,7 @@ export default function Sidebar(props: SidebarProps) {
 						<input
 							type="text"
 							placeholder={__("Filter folders...")}
+							aria-label={__("Filter folders...")}
 							value={filterQuery()}
 							onInput={(e) => setFilterQuery(e.currentTarget.value)}
 							class="w-full rounded-md border border-base-border/50 bg-address py-1.5 pr-8 pl-8 text-xs text-primary transition-all outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20"
@@ -162,13 +162,12 @@ export default function Sidebar(props: SidebarProps) {
 					/>
 					<SectionLabel label={__("Folders")} />
 					<FileTreeItem
+						tree={props.tree}
 						item={folderItem(ROOT_ID, __("Site root"))}
 						level={0}
 						currentPathId={props.currentPathId}
-						selectedIds={props.selectedIds}
 						pathIds={props.pathIds}
 						onNavigate={handleNav}
-						onSelect={props.onSelect}
 						onContextMenu={props.onContextMenu}
 						filterQuery={filterQuery()}
 					/>

@@ -1,7 +1,16 @@
 import { Info, TriangleAlert } from "@lucide/solid";
-import { onSettled, Show } from "solid-js";
+import { Show } from "solid-js";
 import { createEscapeKey } from "~/primitives/create-escape-key";
+import { createFocusReturn } from "~/primitives/create-focus-return";
 import { __ } from "~/services/i18n";
+
+/** A question to the user. */
+export interface ConfirmRequest {
+	title: string;
+	message: string;
+	confirmLabel: string;
+	action: () => void;
+}
 
 interface ConfirmModalProps {
 	isOpen: boolean;
@@ -26,7 +35,7 @@ function OpenConfirmModal(props: ConfirmModalProps) {
 	let cancelButton: HTMLButtonElement | undefined;
 	createEscapeKey(() => props.onCancel());
 	// Focus the safe choice, so Enter can't confirm a deletion by accident.
-	onSettled(() => cancelButton?.focus());
+	createFocusReturn(() => cancelButton);
 
 	return (
 		<div

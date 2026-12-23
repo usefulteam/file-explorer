@@ -7,10 +7,33 @@ import {
 	type SortOrder,
 } from "~/types/explorer";
 
-export function createFileFilter(items: Accessor<FileSystemItem[]>) {
+/**
+ * @param isOrdered Whether the items come in an order of their own (latest first in "Recent"), kept
+ *   until the user picks a sort order.
+ */
+export function createFileFilter(
+	items: Accessor<FileSystemItem[]>,
+	isOrdered: Accessor<boolean>,
+) {
 	const [searchQuery, setSearchQuery] = createSignal("");
-	const [sortField, setSortField] = createSignal<SortField>("name");
+	const [chosenField, setChosenField] = createSignal<SortField>("name");
 	const [sortOrder, setSortOrder] = createSignal<SortOrder>("asc");
+	const [isChosen, setIsChosen] = createSignal(false);
+
+	/** Null while the items keep their own order. */
+	const sortField = () => (isOrdered() && !isChosen() ? null : chosenField());
+
+	const changeOrder = (order: SortOrder) => {
+		setSortOrder(order);
+		setIsChosen(true);
+	};
+
+	/** Sort by a field, or the other way round if that is the current one. */
+	const changeSort = (field: SortField) => {
+		const isSame = sortField() === field;
+		setChosenField(field);
+		changeOrder(isSame && sortOrder() === "asc" ? "desc" : "asc");
+	};
 
 	const filteredItems = createMemo(() => {
 		let result = [...items()];
@@ -19,6 +42,7 @@ export function createFileFilter(items: Accessor<FileSystemItem[]>) {
 		if (q) result = result.filter((i) => i.name.toLowerCase().includes(q));
 
 		const field = sortField();
+		if (!field) return result;
 		const direction = sortOrder() === "asc" ? 1 : -1;
 		return result.sort((a, b) => {
 			// Folders always come first.
@@ -41,9 +65,9 @@ export function createFileFilter(items: Accessor<FileSystemItem[]>) {
 		searchQuery,
 		setSearchQuery,
 		sortField,
-		setSortField,
+		changeSort,
 		sortOrder,
-		setSortOrder,
+		changeOrder,
 		filteredItems,
 	};
 }

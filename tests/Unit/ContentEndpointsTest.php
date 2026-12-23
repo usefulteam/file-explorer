@@ -261,6 +261,72 @@ final class ContentEndpointsTest extends TestCase
 		$this->assertSame( 'héllo', file_get_contents( $file ) );
 	}
 
+	/**
+	 * `notes.txt` may be a link to `x.php`, and `VERYLO~1.SHT` another name of `verylongname.shtml`.
+	 */
+	public function testAliasOfABlockedFileCannotBeSaved(): void
+	{
+		$this->makeTree( [ 'verylongname.shtml' => 'old', 'target.php' => 'old' ], ABSPATH . 'wp-content' );
+
+		$aliases = [ '/wp-content/VERYLO~1.SHT' => 'verylongname.shtml' ];
+
+		if ( @symlink( ABSPATH . 'wp-content/target.php', ABSPATH . 'wp-content/link.txt' ) ) {
+			$aliases['/wp-content/link.txt'] = 'target.php';
+		}
+
+		$aliases = array_filter( $aliases, static fn ( string $path ): bool => file_exists( ABSPATH . $path ), ARRAY_FILTER_USE_KEY );
+
+		if ( $aliases === [] ) {
+			$this->markTestSkipped( 'Neither symlinks nor short names are available.' );
+		}
+
+		foreach ( $aliases as $path => $name ) {
+			$this->assertFalse( $this->call( 'readContent', [ 'path' => $path ] )->get_data()->data->editable, $path );
+			$this->assertSame( 403, $this->call( 'saveContent', [ 'path' => $path, 'content' => 'new' ] )->get_status(), $path );
+			$this->assertSame( 'old', file_get_contents( ABSPATH . "wp-content/$name" ) );
+		}
+	}
+
+	public function testUnlimitedTextSizeDoesNotOverflow(): void
+	{
+		Filters\expectApplied( 'file_explorer_max_text_bytes' )->andReturn( PHP_INT_MAX );
+
+		$this->assertSame( 200, $this->call( 'readContent', [ 'path' => '/wp-content/a.txt' ] )->get_status() );
+	}
+
+	public function testChangesMadeSinceReadingAreNotOverwritten(): void
+	{
+		$file  = ABSPATH . 'wp-content/a.txt';
+		$mtime = $this->call( 'readContent', [ 'path' => '/wp-content/a.txt' ] )->get_data()->data->lastmodunix;
+
+		file_put_contents( $file, 'theirs' );
+		touch( $file, $mtime + 5 );
+		clearstatcache();
+
+		// Not $mtime + 5: Patchwork adds a second to the times that tests see.
+		$changed = filemtime( $file );
+
+		$save = [ 'path' => '/wp-content/a.txt', 'content' => 'mine' ];
+
+		$this->assertSame( 409, $this->call( 'saveContent', [ ...$save, 'lastmodunix' => $mtime ] )->get_status() );
+		$this->assertSame( 'theirs', file_get_contents( $file ) );
+
+		$this->assertSame( 200, $this->call( 'saveContent', [ ...$save, 'lastmodunix' => $changed ] )->get_status() );
+		$this->assertSame( 200, $this->call( 'saveContent', $save )->get_status() );
+		$this->assertSame( 'mine', file_get_contents( $file ) );
+	}
+
+	public function testNewNameCannotBeAHiddenStream(): void
+	{
+		if ( PHP_OS_FAMILY !== 'Windows' ) {
+			$this->markTestSkipped( 'Only Windows has NTFS streams.' );
+		}
+
+		foreach ( [ 'createDirectory', 'createContent' ] as $method ) {
+			$this->assertSame( 400, $this->call( $method, [ 'path' => '/wp-content/a.txt:hidden', 'content' => 'x' ] )->get_status(), $method );
+		}
+	}
+
 	public function testSavingAlsoNeedsTheDeleteCapability(): void
 	{
 		Filters\expectApplied( 'file_explorer_capability' )->andReturnUsing(

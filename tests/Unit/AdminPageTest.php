@@ -43,6 +43,17 @@ final class AdminPageTest extends TestCase
 		] );
 	}
 
+	/**
+	 * The page is in the network admin on multisite, which doesn't load plugins that are only
+	 * active on a subsite.
+	 */
+	public function testPluginCanOnlyBeActivatedNetworkWide(): void
+	{
+		$plugin = (string) file_get_contents( dirname( __DIR__, 2 ) . '/file-explorer.php' );
+
+		$this->assertMatchesRegularExpression( '/^ \* Network: true\r?$/m', $plugin );
+	}
+
 	public function testPageLoadsTheBuiltAssets(): void
 	{
 		$html = (string) $this->page()->html();

@@ -29,6 +29,7 @@ export function createSelectionBox(
 		null,
 	);
 	let isLassoing = false;
+	let startedOnItem = false;
 	let startPos: { x: number; y: number } | null = null;
 	let initialSelection: string[] = [];
 	let itemRects: ItemRect[] = [];
@@ -161,10 +162,8 @@ export function createSelectionBox(
 	const handlePointerUp = (e: PointerEvent) => {
 		if (pointerId !== null && e.pointerId !== pointerId) return;
 
-		if (!isLassoing && startPos) {
-			const target = e.target as HTMLElement;
-			if (!target.closest("[data-item-id]")) onSelect([], "set");
-		}
+		// Not `e.target`: the captured pointer makes that the container, even on an item.
+		if (!isLassoing && startPos && !startedOnItem) onSelect([], "set");
 
 		if (isLassoing) {
 			// Swallow the click that follows the lasso so it does not clear the selection.
@@ -188,7 +187,8 @@ export function createSelectionBox(
 		if (e.button !== 0 || !el) return;
 
 		const target = e.target as HTMLElement;
-		if (target.closest("[data-item-id]") && e.pointerType === "mouse") return;
+		const onItem = !!target.closest("[data-item-id]");
+		if (onItem && e.pointerType === "mouse") return;
 
 		// A previous gesture that never got its pointerup/pointercancel.
 		if (startPos) endGesture();
@@ -210,6 +210,7 @@ export function createSelectionBox(
 		};
 
 		isLassoing = false;
+		startedOnItem = onItem;
 		prepareSelection(e.ctrlKey || e.metaKey);
 
 		window.addEventListener("pointermove", handlePointerMove, true);

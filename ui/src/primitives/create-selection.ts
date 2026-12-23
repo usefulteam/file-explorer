@@ -1,10 +1,15 @@
-import { createSignal, type Accessor } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { FileSystemItem, SelectMode } from "~/types/explorer";
 
 export type SelectFn = (input: string | string[], mode?: SelectMode) => void;
 
 export function createSelection(items: Accessor<FileSystemItem[]>) {
-	const [selectedIds, setSelectedIds] = createSignal<string[]>([]);
+	const [ids, setSelectedIds] = createSignal<string[]>([]);
+	// Never more than what is shown, so that nothing hidden (e.g. by the search) gets deleted.
+	const selectedIds = createMemo(() => {
+		const shown = new Set(items().map((i) => i.id));
+		return ids().filter((id) => shown.has(id));
+	});
 	const [lastFocusedId, setLastFocusedId] = createSignal<string | null>(null);
 	let anchorId: string | null = null;
 

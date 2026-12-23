@@ -382,8 +382,14 @@ final class FileSystemController extends BaseController
 			return $this->unavailableResponse( $fs );
 		}
 
+		$last_mod = $request->get_param( 'lastmodunix' );
+
 		return $this->itemResponse(
-			$fs->saveText( $this->pathParam( $request, 'path' ) ?? '', $content ),
+			$fs->saveText(
+				path: $this->pathParam( $request, 'path' ) ?? '',
+				content: $content,
+				lastModUnix: is_numeric( $last_mod ) ? (int) $last_mod : null,
+			),
 			__( 'File saved successfully.', 'file-explorer' ),
 		);
 	}

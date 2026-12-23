@@ -1,6 +1,7 @@
 import { Calendar, Folder, HardDrive, Lock } from "@lucide/solid";
 import {
 	createMemo,
+	createSignal,
 	dynamicComponent,
 	Loading,
 	Match,
@@ -27,6 +28,22 @@ const SNIPPET_MAX_BYTES = 256 * 1024;
 
 const showsThumbnail = (item: FileSystemItem) =>
 	item.type === FileType.IMAGE && (item.size ?? 0) <= THUMBNAIL_MAX_BYTES;
+
+/** A small image, or its type icon if the browser can't show it. */
+function Thumbnail(props: { item: FileSystemItem }) {
+	const [isBroken, setIsBroken] = createSignal(false);
+	return (
+		<Show when={!isBroken()} fallback={<LargeIcon type={props.item.type} />}>
+			<img
+				src={fileService.mediaUrl(props.item.id)}
+				alt={props.item.name}
+				loading="lazy"
+				onError={() => setIsBroken(true)}
+				class="h-full w-full object-cover"
+			/>
+		</Show>
+	);
+}
 
 /** First lines of a small text file, loaded on demand. */
 function TextSnippet(props: { item: FileSystemItem }) {
@@ -101,12 +118,7 @@ export default function PreviewContent(props: PreviewContentProps) {
 									when={showsThumbnail(item)}
 									fallback={<LargeIcon type={item.type} />}
 								>
-									<img
-										src={fileService.mediaUrl(item.id)}
-										alt={item.name}
-										loading="lazy"
-										class="h-full w-full object-cover"
-									/>
+									<Thumbnail item={item} />
 								</Show>
 							</div>
 							<div class="w-full min-w-0 px-2 text-center">
