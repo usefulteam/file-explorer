@@ -4,7 +4,7 @@ Tags: file manager, file explorer, files, zip, rest api
 Requires at least: 6.8
 Tested up to: 7.2
 Requires PHP: 8.4
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -58,6 +58,14 @@ Add `define( 'FILE_EXPLORER_EDIT_WP_CONFIG', true );` to the file yourself, over
 No. There's no trash, so deleting is permanent. The interface always asks first.
 
 == Changelog ==
+
+= 0.3.0 =
+
+* Add a full-screen file manager in wp-admin.
+* Add REST endpoints to create directories, to read, create and save text files, and to download files.
+* Block reading and copying of all `wp-config` copies, such as `wp-config.bak`.
+* Allow editing `wp-config.php` when the site owner sets `FILE_EXPLORER_EDIT_WP_CONFIG`.
+* On multisite, the plugin can only be activated for the whole network.
 
 = 0.2.0 =
 

@@ -5,7 +5,7 @@ declare( strict_types=1 );
 /**
  * Plugin Name: File Manager | File Explorer
  * Description: WordPress file manager / file explorer to manage files and directories without FTP access.
- * Version: 0.2.0
+ * Version: 0.3.0
  * Author: Useful Team
  * Author URI: https://usefulteam.com
  * Text Domain: file-explorer
