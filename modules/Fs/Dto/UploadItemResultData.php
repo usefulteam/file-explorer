@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
 use WP_Error;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Result of one file in a batch upload.
  *

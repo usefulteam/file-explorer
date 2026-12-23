@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 use Closure;
 use WP_Error;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * The single source of truth for who may use the file explorer, and for which operation.
  *

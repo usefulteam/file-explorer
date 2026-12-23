@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer;
 use Usefulteam\FileExplorer\Modules\Fs\FsSetup;
 use Usefulteam\FileExplorer\Modules\Spa\SpaSetup;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class App
 {
 	public function __construct()

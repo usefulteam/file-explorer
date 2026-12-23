@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\ExtractResultData;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class ExtractResponse
 {
 	public function __construct(

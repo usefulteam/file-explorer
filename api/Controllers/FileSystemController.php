@@ -19,6 +19,8 @@ use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * WP REST API controller for managing file system operations.
  *

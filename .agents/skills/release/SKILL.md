@@ -1,6 +1,6 @@
 ---
 name: release
-description: Verify, commit pending changes, bump the plugin version (file-explorer.php header + composer.json), create and push a vX.Y.Z git tag, then publish a GitHub release (gh) with an installable zip. Use when the user says "release", "ship it", "cut a release", "tag a release", "bump version", "commit and tag", or "build the release zip".
+description: Verify, commit pending changes, bump the plugin version (file-explorer.php header + composer.json + readme.txt), create and push a vX.Y.Z git tag, then publish a GitHub release (gh) with an installable zip. Use when the user says "release", "ship it", "cut a release", "tag a release", "bump version", "commit and tag", or "build the release zip".
 ---
 
 # Release (verify → bump → commit → tag → push)
@@ -14,10 +14,11 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
    - `git status`, `git diff` (and `git diff --staged`) to see what's being released.
    - Make sure you're on `main`. If not, stop and ask the user.
    - Latest tag: `git tag --sort=-creatordate | Select-Object -First 1`.
-   - Current version: it lives in **two places**, which must match:
+   - Current version: it lives in **three places**, which must match:
      - `Version:` in the plugin header of `file-explorer.php` (WordPress reads this; `Config::pluginVersion()` returns it)
      - `"version"` in `composer.json`
-   - If the two versions differ, or the latest tag doesn't match them, ask the user.
+     - `Stable tag:` in `readme.txt`
+   - If the versions differ, or the latest tag doesn't match them, ask the user.
      If there are **no tags yet**, the current version has never been released. Ask whether to tag it as is or bump first.
    - If nothing has changed and there are no unpushed commits, tell the user there's nothing to release.
 
@@ -34,9 +35,10 @@ pushed to `origin`, and a GitHub release with an installable zip attached.
    - A new endpoint, parameter, filter or other user-visible capability, or a behaviour change API clients will notice → **minor** (0.1.0 → 0.2.0)
    - Major bumps only if the user asks.
 
-4. **Bump the version** in both files with the Edit tool:
+4. **Bump the version** in all three files with the Edit tool:
    - `file-explorer.php`: ` * Version: X.Y.Z`
    - `composer.json`: `"version": "X.Y.Z"`
+   - `readme.txt`: `Stable tag: X.Y.Z`, and an entry for it under `== Changelog ==`
    - If the release raises the PHP or WordPress requirement, check that `Requires PHP:` / `Requires at least:`
      in the header, `"php"` in `composer.json` and the README's Requirements all agree.
 

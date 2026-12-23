@@ -17,6 +17,8 @@ use WP_Error;
 use WP_Filesystem_Base;
 use ZipArchive;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Filesystem operations sandboxed to the WordPress root (`ABSPATH` by default).
  *

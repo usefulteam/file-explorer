@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * DTO for item in the list returned by WP_Filesystem_Direct::dirlist()
  *

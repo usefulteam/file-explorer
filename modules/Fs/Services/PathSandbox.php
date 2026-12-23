@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
 use WP_Error;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * The path sandbox: turns client-supplied WP-relative paths into absolute paths inside the root.
  *

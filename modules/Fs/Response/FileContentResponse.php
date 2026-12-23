@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FileContentData;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class FileContentResponse
 {
 	public function __construct(

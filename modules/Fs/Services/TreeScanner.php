@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Lists directory trees for recursive operations (copy, delete, chmod, archive) without ever
  * following symlinks.

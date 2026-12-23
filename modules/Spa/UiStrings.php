@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Spa;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Every text of the user interface, so WordPress can translate it.
  *

@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 use WP_Error;
 use ZipArchive;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Checks a zip archive before `ArchiveExtractor` writes anything: entry names, limits, blocked
  * file types and protected paths.

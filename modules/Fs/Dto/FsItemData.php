@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * A file or directory as sent to REST clients (list entries and every single-item result).
  *

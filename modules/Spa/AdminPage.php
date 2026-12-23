@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer\Modules\Spa;
 use Usefulteam\FileExplorer\Config;
 use Usefulteam\FileExplorer\Modules\Fs\Services\Capabilities;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * The "File Explorer" page in wp-admin, which runs the SolidJS app of `ui/`.
  *

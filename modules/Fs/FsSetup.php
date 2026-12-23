@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs;
 
 use Usefulteam\FileExplorer\Api\ApiRoutes;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class FsSetup
 {
 	public function __construct()

@@ -8,6 +8,8 @@ use Usefulteam\FileExplorer\Api\Controllers\FileSystemController;
 use Usefulteam\FileExplorer\Modules\Fs\Services\Capabilities;
 use WP_REST_Server;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class ApiRoutes
 {
 	/**

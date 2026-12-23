@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer;
 
+defined( 'ABSPATH' ) || exit;
+
 final class Config
 {
 	private static ?self $_instance = null;

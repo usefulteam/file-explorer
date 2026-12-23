@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Dto;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * A text file with its contents, as sent to REST clients.
  */

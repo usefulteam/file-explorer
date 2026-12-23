@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\DownloadData;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Status, headers and body of a file download, with support for a single byte range (which
  * browsers need to seek in videos).

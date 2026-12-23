@@ -24,7 +24,7 @@ const SLUG = 'file-explorer';
 /** Only needed while building. `composer.json` stays, because `vendor/` is shipped. */
 const BUILD_ONLY = [ 'composer.lock' ];
 
-const REQUIRED = [ 'file-explorer.php', 'App.php', 'api/ApiRoutes.php', 'vendor/autoload.php', 'build/manifest.json', 'LICENSE' ];
+const REQUIRED = [ 'file-explorer.php', 'App.php', 'api/ApiRoutes.php', 'vendor/autoload.php', 'build/manifest.json', 'build/licenses.md', 'readme.txt', 'LICENSE' ];
 
 /** Must never reach a site. A trailing slash means a directory. */
 const FORBIDDEN = [
@@ -178,6 +178,10 @@ function build( string $root, string $ref, string $temp ): string
 
 	if ( $version === '' || $version !== ( $manifest['version'] ?? null ) ) {
 		throw new RuntimeException( 'The versions in file-explorer.php and composer.json are missing or differ.' );
+	}
+
+	if ( preg_match( '/^Stable tag: ' . preg_quote( $version, '/' ) . '\s*$/m', (string) file_get_contents( "$plugin/readme.txt" ) ) !== 1 ) {
+		throw new RuntimeException( "The stable tag in readme.txt isn't $version." );
 	}
 
 	$files = files( $plugin );

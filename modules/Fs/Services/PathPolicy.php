@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
 use WP_Error;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * What may be changed or created inside the sandbox, on top of `PathSandbox::resolve()`.
  *

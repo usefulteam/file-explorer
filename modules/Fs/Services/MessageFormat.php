@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Formatting shared by the error messages sent to clients.
  */

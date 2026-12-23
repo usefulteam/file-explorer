@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\UploadItemResultData;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Response of the batch upload route.
  *

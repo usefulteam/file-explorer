@@ -8,6 +8,8 @@ use ParseError;
 use PhpToken;
 use WP_Error;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * The one exception to `PathPolicy` for file contents: opening and saving the root's own
  * `wp-config.php`, once the site owner has set `FILE_EXPLORER_EDIT_WP_CONFIG` to true.

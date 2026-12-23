@@ -9,6 +9,8 @@ use WP_Error;
 use WP_Filesystem_Base;
 use ZipArchive;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Creates zip archives for `FileSystemService::archive()`.
  */

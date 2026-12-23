@@ -7,6 +7,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Services;
 use WP_Error;
 use WP_Filesystem_Base;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Creates directories and writes text files for `FileSystemService::createDirectory()`,
  * `createText()` and `saveText()`.

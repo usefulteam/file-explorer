@@ -9,6 +9,8 @@ use Usefulteam\FileExplorer\Modules\Fs\Dto\FileContentData;
 use WP_Error;
 use WP_Filesystem_Base;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Reads file contents for `FileSystemService::readText()` and `FileSystemService::download()`.
  *

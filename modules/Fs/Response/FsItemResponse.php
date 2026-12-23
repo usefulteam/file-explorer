@@ -6,6 +6,8 @@ namespace Usefulteam\FileExplorer\Modules\Fs\Response;
 
 use Usefulteam\FileExplorer\Modules\Fs\Dto\FsItemData;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class FsItemResponse
 {
 	public function __construct(

@@ -81,6 +81,8 @@ export default defineConfig({
 		outDir: "../build",
 		emptyOutDir: true,
 		manifest: "manifest.json",
+		// The licences of the bundled packages ask for their notices to be shipped.
+		license: { fileName: "licenses.md" },
 		rollupOptions: { input: "src/main.tsx" },
 	},
 });

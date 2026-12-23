@@ -4,6 +4,8 @@ declare( strict_types=1 );
 
 namespace Usefulteam\FileExplorer\Modules\Spa;
 
+defined( 'ABSPATH' ) || exit;
+
 final readonly class SpaSetup
 {
 	public function __construct()

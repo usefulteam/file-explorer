@@ -10,6 +10,8 @@ use WP_Error;
 use WP_Filesystem_Base;
 use ZipArchive;
 
+defined( 'ABSPATH' ) || exit;
+
 /**
  * Extracts zip archives for `FileSystemService::extractArchive()`.
  */

@@ -75,6 +75,7 @@ If a task seems to require relaxing any of these, stop and ask the user first.
 
 ### 1. Code Structure
 - `declare( strict_types=1 );` at the top of every PHP file
+- `defined( 'ABSPATH' ) || exit;` after the `use` statements of every shipped PHP file
 - Use **tabs** for indentation, with WordPress-style spaces inside parentheses: `foo( $bar )`, `[ 'a' => 1 ]`
 - Namespaces follow PSR-4: `Usefulteam\FileExplorer\` (root), `...\Api\` (`api/`), `...\Modules\` (`modules/`)
 - Layers:
@@ -240,6 +241,7 @@ file-explorer/
 ├── Config.php                # Plugin metadata (file path, version)
 ├── file-explorer.php         # Plugin header + bootstrap
 ├── composer.json
+├── readme.txt                # Short description in the wordpress.org format (its stable tag = the version)
 ├── phpstan.neon.dist
 ├── phpunit.xml.dist
 └── README.md                 # Public API documentation

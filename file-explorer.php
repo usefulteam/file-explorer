@@ -9,7 +9,6 @@ declare( strict_types=1 );
  * Author: Useful Team
  * Author URI: https://usefulteam.com
  * Text Domain: file-explorer
- * Domain Path: /languages/
  * License: GPL-3.0-or-later
  * License URI: https://choosealicense.com/licenses/gpl-3.0/
  * Requires PHP: 8.4
